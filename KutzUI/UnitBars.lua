@@ -668,8 +668,15 @@ ev:RegisterEvent("PLAYER_TARGET_CHANGED")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("UNIT_PORTRAIT_UPDATE")
 ev:RegisterEvent("UNIT_MODEL_CHANGED")
+for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH" }) do pcall(ev.RegisterUnitEvent, ev, e, "player", "target") end
 ev:SetScript("OnEvent", function(_, event, unit)
-    if event == "PLAYER_REGEN_ENABLED" then
+    -- a new target, a new world, or a hit: the bars refresh on the next frame, not up to 0.1 s later
+    if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+        acc = 1
+    end
+    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+        return                                                     -- the portrait stays as it is
+    elseif event == "PLAYER_REGEN_ENABLED" then
         if pending then pcall(Apply) end
     elseif event == "PLAYER_TARGET_CHANGED" and debuffs.c then
         debuffs.key = nil                                          -- friend / creature may have changed: filters re-chosen

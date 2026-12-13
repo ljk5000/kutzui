@@ -1709,6 +1709,24 @@ do
             if FakePlayerArt._alpha ~= 0 or FakeTargetArt._alpha ~= 0 then problem("unit bars: Blizzard's frame picture was not made invisible") end
             local ep, et = ns.BarsExtra("player"), ns.BarsExtra("target")
             if ep ~= 89 or et ~= 89 then problem("unit bars: wrong room taken beside the frames (" .. tostring(ep) .. ", " .. tostring(et) .. ")") end
+            -- a new target or a hit shows on the next frame, not at the next 0.1 s poll
+            local ev
+            for _, w in ipairs(all) do if w._events.UNIT_MODEL_CHANGED and w._events.PLAYER_TARGET_CHANGED then ev = w end end
+            if not ev then problem("unit bars: no event frame") else
+                tickAll(0.1)                                                   -- the poll just ran: the next one is 0.1 s away
+                UnitName = function(u) if u == "target" then return "Hogger" end return "Example Player" end
+                tickAll(0.02)
+                if tb.name._text == "Hogger" then problem("unit bars: the poll ran early without an event") end
+                safely("unit bars: target changed", ev._scripts.OnEvent, ev, "PLAYER_TARGET_CHANGED")
+                tickAll(0.02)
+                if tb.name._text ~= "Hogger" then problem("unit bars: a new target's name waited for the poll (" .. tostring(tb.name._text) .. ")") end
+                if not ev._events.UNIT_HEALTH then problem("unit bars: not listening for the player's / target's health") end
+                UnitHealth = function() return 40 end
+                safely("unit bars: health", ev._scripts.OnEvent, ev, "UNIT_HEALTH", "target")
+                if tb.dirty then problem("unit bars: a hit marked the portrait for a refresh") end
+                tickAll(0.02)
+                if tb.health._value ~= 40 then problem("unit bars: a hit waited for the poll (" .. tostring(tb.health._value) .. ")") end
+            end
             -- the frames make room: Player sits that much further left of the gap's half
             ns.L.Apply()
             local px = select(4, PlayerFrame:GetPoint(1))
