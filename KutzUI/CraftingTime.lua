@@ -1,7 +1,7 @@
 -- Read-only profession batch estimate. No hooks on Blizzard's crafting functions.
 local ADDON_NAME, ns = ...
 ns.Module("craftingtime", function()
-local batch, label, owner
+local batch, card, label, owner
 local runner = CreateFrame("Frame")
 runner:Hide()
 local durations = {}
@@ -61,21 +61,38 @@ end
 Update = function()
     local page = Page()
     if not page then
-        if label then label:Hide() end
+        if card then card:Hide() elseif label then label:Hide() end
         SyncRunner()
         return
     end
     if owner ~= page then
-        if label then label:Hide() end
+        if card then card:Hide() elseif label then label:Hide() end
         owner = page
         runner:SetParent(page)
-        -- An extra strip below the window leaves the recipe and native cast bar clear.
-        label = page:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        label:SetPoint("TOPLEFT", page, "BOTTOMLEFT", 10, -5)
-        label:SetPoint("TOPRIGHT", page, "BOTTOMRIGHT", -10, -5)
-        label:SetHeight(24)
+        -- Unified dark-slate footer card under ProfessionsFrame (plain fallback for isolated tests without ns.Kit)
+        local Kit = ns.Kit
+        if Kit then
+            card = CreateFrame("Frame", nil, page)
+            card:SetPoint("TOPLEFT", page, "BOTTOMLEFT", 6, -4)
+            card:SetPoint("TOPRIGHT", page, "BOTTOMRIGHT", -6, -4)
+            card:SetHeight(26)
+            local bg = Kit.Fill(card, "BACKGROUND", Kit.C.BG_WINDOW)
+            bg:SetAllPoints()
+            Kit.Border(card, Kit.C.BORDER_STRONG)
+            local accent = Kit.Fill(card, "ARTWORK", Kit.C.ACCENT_GOLD)
+            accent:SetPoint("TOPLEFT", 1, -1); accent:SetPoint("BOTTOMLEFT", 1, 1); accent:SetWidth(2)
+            label = Kit.Text(card, Kit.SMALL, Kit.C.TEXT_PRIMARY, "CENTER")
+            label:SetPoint("LEFT", 10, 0)
+            label:SetPoint("RIGHT", -10, 0)
+            label:SetWordWrap(false)
+        else
+            label = page:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            label:SetPoint("TOPLEFT", page, "BOTTOMLEFT", 10, -5)
+            label:SetPoint("TOPRIGHT", page, "BOTTOMRIGHT", -10, -5)
+            label:SetHeight(24)
+        end
     end
-    label:Show()
+    if card then card:Show() else label:Show() end
     if batch and batch.stopped and GetTime() - batch.stopped > 1 then batch = nil end
     if batch then
         local remaining = batch.left * batch.duration

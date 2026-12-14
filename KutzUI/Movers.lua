@@ -395,21 +395,44 @@ function ns.TTClassify(owner)
 end
 
 ---------------------------------------------------------------------------
--- The blue boxes you drag
+-- The draggable tooltip-location cards (dark translucent + colored header + live X, Y + corner indicator)
 ---------------------------------------------------------------------------
-local COLORS = { { 0.10, 0.30, 0.80 }, { 0.65, 0.30, 0.10 }, { 0.15, 0.55, 0.30 } }
+local COLORS = { { 0.30, 0.65, 1.00 }, { 1.00, 0.64, 0.18 }, { 0.22, 0.85, 0.55 } }
+local CORNER_LABEL = {
+    TOPLEFT = "top-left", TOPRIGHT = "top-right",
+    BOTTOMLEFT = "bottom-left", BOTTOMRIGHT = "bottom-right",
+}
+
+local function UpdateMoverReadout(m, x, y)
+    if not (m and x and y) then return end
+    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+    local onLeft = (x + MOVER_W / 2) < sw / 2
+    local onTop  = (y + MOVER_H / 2) > sh / 2
+    local pt = CornerPoint(onTop, onLeft)
+    m.coords:SetFormattedText("X: %d   Y: %d  (%s)", math.floor(x + 0.5), math.floor(y + 0.5), CORNER_LABEL[pt] or pt)
+    m.cornerDot:ClearAllPoints()
+    m.cornerDot:SetPoint(pt, m, pt, onLeft and 3 or -3, onTop and -3 or 3)
+end
 
 local function PositionMover(i)
     local x, y = LocationPos(i)
     mover[i]:ClearAllPoints()
     mover[i]:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
+    UpdateMoverReadout(mover[i], x, y)
 end
 
 local function HideMovers()
-    for i = 1, LOCATIONS do if mover[i] then mover[i]:Hide() end end
+    for i = 1, LOCATIONS do
+        if mover[i] then
+            mover[i]:SetScript("OnUpdate", nil)
+            mover[i]:Hide()
+        end
+    end
 end
 
 local function CreateMover(i)
+    local Kit = ns.Kit
+    local C = Kit.C
     local m = CreateFrame("Frame", "KutzTooltipMover" .. i, UIParent)
     m:SetSize(MOVER_W, MOVER_H)
     m:SetFrameStrata("DIALOG")
@@ -418,15 +441,37 @@ local function CreateMover(i)
     m:EnableMouse(true)
     m:RegisterForDrag("LeftButton")
 
-    local bg = m:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
     local c = COLORS[i]
-    bg:SetColorTexture(c[1], c[2], c[3], 0.85)
+    local bg = Kit.Fill(m, "BACKGROUND", { C.BG_WINDOW[1], C.BG_WINDOW[2], C.BG_WINDOW[3], 0.88 })
+    bg:SetAllPoints()
+    Kit.Border(m, c, "BORDER")
 
-    local text = m:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(text, 12)
-    text:SetPoint("CENTER")
-    text:SetText("Tooltip location " .. i .. "\nDrag me. Right-click when done.")
+    local head = m:CreateTexture(nil, "ARTWORK")
+    head:SetPoint("TOPLEFT", 1, -1); head:SetPoint("TOPRIGHT", -1, -1); head:SetHeight(20)
+    head:SetColorTexture(c[1], c[2], c[3], 0.28)
+    local strip = m:CreateTexture(nil, "ARTWORK", nil, 1)
+    strip:SetPoint("TOPLEFT", 1, -1); strip:SetPoint("TOPRIGHT", -1, -1); strip:SetHeight(2)
+    strip:SetColorTexture(c[1], c[2], c[3], 1)
+
+    local title = Kit.Text(m, Kit.SMALL, C.TEXT_PRIMARY, "CENTER")
+    title:SetPoint("TOP", 0, -5)
+    title:SetText("Tooltip Location " .. i)
+
+    m.coords = Kit.Text(m, Kit.MICRO, C.ACCENT_GOLD, "CENTER")
+    m.coords:SetPoint("CENTER", 0, -4)
+    m.coords:SetWidth(MOVER_W - 14)
+
+    local hint = Kit.Text(m, Kit.MICRO, C.TEXT_SECONDARY, "CENTER")
+    hint:SetPoint("BOTTOM", 0, 7)
+    hint:SetText("Drag to move  ·  Right-click to save")
+
+    m.cornerDot = m:CreateTexture(nil, "OVERLAY")
+    m.cornerDot:SetSize(7, 7)
+    m.cornerDot:SetColorTexture(C.ACCENT_GOLD[1], C.ACCENT_GOLD[2], C.ACCENT_GOLD[3], 1)
+
+    local function DragTick(self)
+        UpdateMoverReadout(self, self:GetLeft(), self:GetBottom())
+    end
 
     m:SetScript("OnMouseUp", function(self, button)
         if button == "RightButton" then
@@ -434,15 +479,21 @@ local function CreateMover(i)
             ns.Print("Tooltip locations saved.")
         end
     end)
-    m:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    m:SetScript("OnDragStart", function(self)
+        self:StartMoving()
+        self:SetScript("OnUpdate", DragTick)
+    end)
     m:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
         self:StopMovingOrSizing()
         local x, y = self:GetLeft(), self:GetBottom()
         if x and y then
             DB.ttLoc = DB.ttLoc or {}
             DB.ttLoc[i] = { x = x, y = y }
+            UpdateMoverReadout(self, x, y)
         end
     end)
+    m:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
     m:Hide()
     mover[i] = m
 end

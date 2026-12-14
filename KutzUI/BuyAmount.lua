@@ -30,12 +30,15 @@ local MAX_TYPED = 99999
 
 local function On() return ns.CVOption("cvBuyBox") and true or false end
 
+local Kit = ns.Kit
+local C = Kit.C
+
 local function Coins(copper)
     if GetCoinTextureString then
         local ok, s = pcall(GetCoinTextureString, copper)
         if ok and s then return s end
     end
-    return string.format("%dg %ds %dc", math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100)
+    return Kit.FormatMoney(copper)
 end
 
 local function ItemInfo(index)
@@ -120,7 +123,7 @@ end
 ---------------------------------------------------------------------------
 -- The box (built lazily on first Open() so nothing is allocated at login)
 ---------------------------------------------------------------------------
-local box, edit, buyBtn
+local box, edit, buyBtn, stackBtn, maxBtn
 
 local function Typed()
     local n = tonumber(edit and edit:GetText()) or 0
@@ -138,10 +141,12 @@ local function Refresh()
     if typed == 0 then
         box.total:SetText("Total: -")
     else
-        local extra = (n ~= typed) and string.format("  (%d)", n) or ""
+        local extra = (n ~= typed) and string.format(" (%d)", n) or ""
         box.total:SetText("Total: " .. Coins(math.floor(n * lim.perItem + 0.5)) .. extra)
     end
-    buyBtn:SetEnabled(n > 0)
+    buyBtn:SetKitEnabled(n > 0, "Enter a quantity above 0.")
+    if stackBtn then stackBtn:SetKitEnabled(lim.most > 0 and typed < lim.most) end
+    if maxBtn then maxBtn:SetKitEnabled(lim.most > 0 and typed ~= lim.most) end
 end
 
 local function Close()
@@ -157,67 +162,101 @@ end
 
 local function EnsureBox()
     if box then return box end
-    box = CreateFrame("Frame", "KutzBuyAmountFrame", UIParent, "BackdropTemplate")
-    box:SetSize(220, 120)
+    box = CreateFrame("Frame", "KutzBuyAmountFrame", UIParent)
+    box:SetSize(256, 158)
     box:SetFrameStrata("DIALOG")
     box:SetClampedToScreen(true)
     box:EnableMouse(true)
     box:Hide()
-    if type(_G.UISpecialFrames) == "table" then
-        table.insert(_G.UISpecialFrames, "KutzBuyAmountFrame")
-    end
-    if box.SetBackdrop then
-        box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-                          edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-        box:SetBackdropColor(0.05, 0.05, 0.07, 0.95)
-        box:SetBackdropBorderColor(0.95, 0.78, 0.30, 1)
-    end
+    Kit.RegisterEsc(box)
 
-    box.title = box:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(box.title, 12)
-    box.title:SetPoint("TOP", 0, -10)
+    local bg = Kit.Fill(box, "BACKGROUND", C.BG_WINDOW)
+    bg:SetAllPoints()
+    Kit.Border(box, C.BORDER_STRONG)
+    local accent = Kit.Fill(box, "ARTWORK", C.ACCENT_GOLD)
+    accent:SetPoint("TOPLEFT", 1, -1); accent:SetPoint("TOPRIGHT", -1, -1); accent:SetHeight(2)
+
+    box.title = Kit.Text(box, Kit.HEADING, C.ACCENT_GOLD, "LEFT")
+    box.title:SetPoint("TOPLEFT", 14, -11)
     box.title:SetText("Buy how many?")
-    box.title:SetTextColor(1, 0.82, 0)
 
-    box.item = box:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(box.item, 11)
-    box.item:SetPoint("TOP", box.title, "BOTTOM", 0, -4)
-    box.item:SetWidth(200)
+    box.item = Kit.Text(box, Kit.SMALL, C.TEXT_PRIMARY, "LEFT")
+    box.item:SetPoint("TOPLEFT", 14, -29)
+    box.item:SetWidth(228)
     box.item:SetWordWrap(false)
 
-    edit = CreateFrame("EditBox", "KutzBuyAmountEdit", box, "InputBoxTemplate")
-    edit:SetSize(80, 20)
-    edit:SetPoint("TOPLEFT", 22, -50)
+    -- Input holder in Kit dark-input chrome
+    local holder = CreateFrame("Frame", nil, box)
+    holder:SetSize(96, 24)
+    holder:SetPoint("TOPLEFT", 14, -49)
+    local hbg = Kit.Fill(holder, "BACKGROUND", C.BG_INPUT)
+    hbg:SetAllPoints()
+    local hborder = Kit.Border(holder, C.BORDER_STRONG)
+
+    edit = CreateFrame("EditBox", "KutzBuyAmountEdit", holder)
+    edit:SetPoint("TOPLEFT", 6, 0)
+    edit:SetPoint("BOTTOMRIGHT", -6, 0)
     edit:SetAutoFocus(false)
     edit:SetNumeric(true)
     edit:SetMaxLetters(5)
     edit:SetJustifyH("CENTER")
+    Kit.StyleText(edit, Kit.HEADING, "")
+    edit:SetTextColor(C.ACCENT_GOLD[1], C.ACCENT_GOLD[2], C.ACCENT_GOLD[3])
+    edit:SetScript("OnEditFocusGained", function() Kit.SetBorderColor(hborder, C.BORDER_ACCENT) end)
+    edit:SetScript("OnEditFocusLost", function() Kit.SetBorderColor(hborder, C.BORDER_STRONG) end)
     box.edit = edit
 
-    box.max = box:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(box.max, 10)
-    box.max:SetPoint("LEFT", edit, "RIGHT", 10, 0)
-    box.max:SetTextColor(0.75, 0.75, 0.75)
+    box.max = Kit.Text(box, Kit.SMALL, C.TEXT_MUTED, "LEFT")
+    box.max:SetPoint("LEFT", holder, "RIGHT", 10, 0)
+    box.max:SetWidth(122)
+    box.max:SetWordWrap(false)
 
-    box.total = box:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(box.total, 11)
-    box.total:SetPoint("TOPLEFT", edit, "BOTTOMLEFT", -6, -6)
+    -- Quick quantity helpers: +1 Stack & Max
+    stackBtn = Kit.CreateButton(box, {
+        text = "+1 Stack", width = 110, height = 22, size = Kit.SMALL,
+        tooltip = "Adds one full vendor stack to the current quantity.",
+        onClick = function()
+            local lim = box.index and Limits(box.index)
+            if not lim then return end
+            local nextN = math.min(lim.most, Typed() + lim.chunk)
+            edit:SetText(tostring(nextN))
+            Refresh()
+        end,
+    })
+    stackBtn:SetPoint("TOPLEFT", 14, -79)
 
-    local function Button(text, x)
-        local b = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
-        b:SetSize(80, 22)
-        b:SetPoint("BOTTOM", box, "BOTTOM", x, 10)
-        b:SetText(text)
-        return b
-    end
-    buyBtn = Button("Buy", -44)
-    local cancelBtn = Button("Cancel", 44)
+    maxBtn = Kit.CreateButton(box, {
+        text = "Max", width = 110, height = 22, size = Kit.SMALL,
+        tooltip = "Sets the maximum amount you can afford / the vendor has in stock.",
+        onClick = function()
+            local lim = box.index and Limits(box.index)
+            if not lim then return end
+            edit:SetText(tostring(lim.most))
+            Refresh()
+        end,
+    })
+    maxBtn:SetPoint("LEFT", stackBtn, "RIGHT", 8, 0)
+
+    box.total = Kit.Text(box, Kit.SMALL, C.TEXT_SECONDARY, "LEFT")
+    box.total:SetPoint("TOPLEFT", 14, -107)
+    box.total:SetWidth(228)
+    box.total:SetWordWrap(false)
+
+    buyBtn = Kit.CreateButton(box, {
+        text = "Buy", width = 110, height = 24, variant = "primary", icon = "coins",
+        onClick = Confirm,
+    })
+    buyBtn:SetPoint("BOTTOMLEFT", 14, 12)
+
+    local cancelBtn = Kit.CreateButton(box, {
+        text = "Cancel", width = 110, height = 24, variant = "ghost", icon = "x",
+        onClick = Close,
+    })
+    cancelBtn:SetPoint("BOTTOMRIGHT", -14, 12)
 
     edit:SetScript("OnTextChanged", Refresh)
     edit:SetScript("OnEnterPressed", Confirm)
     edit:SetScript("OnEscapePressed", Close)
-    buyBtn:SetScript("OnClick", Confirm)
-    cancelBtn:SetScript("OnClick", Close)
     box:SetScript("OnHide", function(self) self.index = nil; edit:ClearFocus() end)
     return box
 end

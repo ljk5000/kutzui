@@ -208,7 +208,7 @@ end
 local cache, profession, selected, quantity, plan, missing = {}, nil, nil, nil, {}, {}
 local dirty, opened, run, autoRefused, refreshing = true, false, nil, false, false
 local stockDirty, requested, maximum, useful = true, nil, 0, false
-local held, strip, label, button, owner, amount, capacity, settingAmount
+local held, strip, label, button, owner, amount, amountHolder, capacity, settingAmount
 local Update, Click
 local runner = CreateFrame("Frame")
 runner:Hide()
@@ -231,54 +231,140 @@ local function EnsureStrip(page)
     if owner == page then return end
     if strip then strip:Hide() end
     owner = page
-    strip = CreateFrame("Frame", nil, page)
-    strip:SetPoint("TOPLEFT", page, "BOTTOMLEFT", 10, -31)
-    strip:SetPoint("TOPRIGHT", page, "BOTTOMRIGHT", -10, -31)
-    strip:SetHeight(24)
-    label = strip:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    label:SetPoint("LEFT", strip, "LEFT", 0, 0)
-    label:SetJustifyH("LEFT")
-    button = CreateFrame("Button", nil, strip, "UIPanelButtonTemplate")
-    button:SetPoint("RIGHT", strip, "RIGHT", 0, 0)
-    button:SetSize(220, 24)
-    button:SetScript("OnClick", function() Click() end)
-    amount = CreateFrame("EditBox", nil, strip, "InputBoxTemplate")
-    amount:SetSize(50, 22)
-    amount:SetPoint("RIGHT", button, "LEFT", -12, 0)
-    amount:SetAutoFocus(false)
-    amount:SetNumeric(true)
-    amount:SetMaxLetters(10)
-    amount:SetJustifyH("CENTER")
-    amount:SetScript("OnTextChanged", ChangeAmount)
-    amount:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    amount:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    amount:SetScript("OnEditFocusLost", function() ChangeAmount(); Update() end)
-    capacity = strip:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    capacity:SetPoint("RIGHT", amount, "LEFT", -10, 0)
-    capacity:SetWidth(150)
-    capacity:SetJustifyH("RIGHT")
+    local Kit = ns.Kit
+    if Kit then
+        local C = Kit.C
+        strip = CreateFrame("Frame", nil, page)
+        -- Flush beneath CraftingTime's card (-4 to -30) so both form one unified dark-slate Professions footer card
+        strip:SetPoint("TOPLEFT", page, "BOTTOMLEFT", 6, -29)
+        strip:SetPoint("TOPRIGHT", page, "BOTTOMRIGHT", -6, -29)
+        strip:SetHeight(30)
+        local bg = Kit.Fill(strip, "BACKGROUND", C.BG_WINDOW)
+        bg:SetAllPoints()
+        Kit.Border(strip, C.BORDER_STRONG)
+        local accent = Kit.Fill(strip, "ARTWORK", C.ACCENT_GOLD)
+        accent:SetPoint("TOPLEFT", 1, -1); accent:SetPoint("BOTTOMLEFT", 1, 1); accent:SetWidth(2)
+
+        label = Kit.Text(strip, Kit.SMALL, C.TEXT_PRIMARY, "LEFT")
+        label:SetPoint("LEFT", strip, "LEFT", 10, 0)
+        label:SetWordWrap(false)
+
+        button = Kit.CreateButton(strip, {
+            text = "", width = 200, height = 22, variant = "primary", size = Kit.SMALL,
+            onClick = function() Click() end,
+        })
+        button:SetPoint("RIGHT", strip, "RIGHT", -6, 0)
+
+        amountHolder = CreateFrame("Frame", nil, strip)
+        amountHolder:SetSize(52, 22)
+        amountHolder:SetPoint("RIGHT", button, "LEFT", -8, 0)
+        local abg = Kit.Fill(amountHolder, "BACKGROUND", C.BG_INPUT)
+        abg:SetAllPoints()
+        local aborder = Kit.Border(amountHolder, C.BORDER_STRONG)
+
+        amount = CreateFrame("EditBox", nil, amountHolder)
+        amount:SetPoint("TOPLEFT", 4, 0)
+        amount:SetPoint("BOTTOMRIGHT", -4, 0)
+        amount:SetAutoFocus(false)
+        amount:SetNumeric(true)
+        amount:SetMaxLetters(10)
+        amount:SetJustifyH("CENTER")
+        Kit.StyleText(amount, Kit.SMALL, "")
+        amount:SetTextColor(C.ACCENT_GOLD[1], C.ACCENT_GOLD[2], C.ACCENT_GOLD[3])
+        amount:SetScript("OnEditFocusGained", function() Kit.SetBorderColor(aborder, C.BORDER_ACCENT) end)
+        amount:SetScript("OnTextChanged", ChangeAmount)
+        amount:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        amount:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        amount:SetScript("OnEditFocusLost", function() Kit.SetBorderColor(aborder, C.BORDER_STRONG); ChangeAmount(); Update() end)
+
+        capacity = Kit.Text(strip, Kit.SMALL, C.TEXT_SECONDARY, "RIGHT")
+        capacity:SetPoint("RIGHT", amountHolder, "LEFT", -8, 0)
+        capacity:SetWidth(148)
+        capacity:SetWordWrap(false)
+
+        -- Hovering the footer shows the full missing-reagent breakdown if any reagents are short
+        strip:EnableMouse(true)
+        strip:SetScript("OnEnter", function(self)
+            if #missing == 0 or not _G.GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+            GameTooltip:SetText("Missing reagents", C.DANGER[1], C.DANGER[2], C.DANGER[3])
+            for _, item in ipairs(missing) do
+                GameTooltip:AddLine(string.format("- %d x %s", item.short, ItemName(item.itemID)),
+                    C.TEXT_PRIMARY[1], C.TEXT_PRIMARY[2], C.TEXT_PRIMARY[3])
+            end
+            GameTooltip:Show()
+        end)
+        strip:SetScript("OnLeave", function() if _G.GameTooltip then GameTooltip:Hide() end end)
+    else
+        strip = CreateFrame("Frame", nil, page)
+        strip:SetPoint("TOPLEFT", page, "BOTTOMLEFT", 10, -31)
+        strip:SetPoint("TOPRIGHT", page, "BOTTOMRIGHT", -10, -31)
+        strip:SetHeight(24)
+        label = strip:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        label:SetPoint("LEFT", strip, "LEFT", 0, 0)
+        label:SetJustifyH("LEFT")
+        button = CreateFrame("Button", nil, strip, "UIPanelButtonTemplate")
+        button:SetPoint("RIGHT", strip, "RIGHT", 0, 0)
+        button:SetSize(220, 24)
+        button:SetScript("OnClick", function() Click() end)
+        amount = CreateFrame("EditBox", nil, strip, "InputBoxTemplate")
+        amount:SetSize(50, 22)
+        amount:SetPoint("RIGHT", button, "LEFT", -12, 0)
+        amount:SetAutoFocus(false)
+        amount:SetNumeric(true)
+        amount:SetMaxLetters(10)
+        amount:SetJustifyH("CENTER")
+        amount:SetScript("OnTextChanged", ChangeAmount)
+        amount:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        amount:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        amount:SetScript("OnEditFocusLost", function() ChangeAmount(); Update() end)
+        capacity = strip:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        capacity:SetPoint("RIGHT", amount, "LEFT", -10, 0)
+        capacity:SetWidth(150)
+        capacity:SetJustifyH("RIGHT")
+    end
 end
-local function ButtonText(text)
-    button:SetText(text)
-    button:SetWidth(math.max(180, (Number(Call(button, "GetTextWidth")) or 200) + 24))
+local function ButtonText(text, variant, enabled)
+    if button.SetLabel then
+        button:SetLabel(text)
+        button:SetVariant(variant or "primary")
+        button:SetKitEnabled(enabled ~= false)
+        local w = (button.kitText and Number(Call(button.kitText, "GetStringWidth"))) or (#text * 6.5)
+        button:SetWidth(math.max(120, math.ceil(w) + 28))
+    else
+        button:SetText(text)
+        button:SetWidth(math.max(180, (Number(Call(button, "GetTextWidth")) or 200) + 24))
+        if enabled == false then button:Disable() else button:Enable() end
+    end
 end
 local function Paint()
     if not strip then return end
-    label:SetFontObject("GameFontHighlight")
+    local Kit = ns.Kit
+    if Kit then
+        local c = Kit.C.TEXT_PRIMARY
+        label:SetTextColor(c[1], c[2], c[3], 1)
+    else
+        label:SetFontObject("GameFontHighlight")
+    end
     if run then
-        amount:Hide(); capacity:Hide()
+        if amountHolder then amountHolder:Hide() else amount:Hide() end
+        capacity:Hide()
         label:SetPoint("RIGHT", button, "LEFT", -8, 0)
-        strip:Show(); button:Show(); button:Enable()
+        strip:Show(); button:Show()
         local step = run.steps[run.index]
         local status = run.paused and " (updating profession data)" or run.waitingMaterials and " (waiting for crafted materials)" or ""
         label:SetText(string.format("Step %d of %d: %s %d / %d", run.index, #run.steps, step.name, run.done, step.crafts) .. status)
         if run.phase == "click" then
-            ButtonText(string.format("Next: %s x%d (step %d of %d)", step.name, step.crafts, run.index, #run.steps))
-        elseif run.stopping then ButtonText("Stopping after current cast"); button:Disable()
-        else ButtonText("Stop") end
+            ButtonText(string.format("Next: %s x%d (step %d of %d)", step.name, step.crafts, run.index, #run.steps), "primary", true)
+        elseif run.stopping then
+            ButtonText("Stopping after current cast", "default", false)
+        else
+            ButtonText("Stop", "danger", true)
+        end
     elseif useful or #plan > 1 then
         strip:Show()
-        amount:Show(); capacity:Show()
+        if amountHolder then amountHolder:Show() else amount:Show() end
+        capacity:Show()
         label:SetPoint("RIGHT", capacity, "LEFT", -8, 0)
         capacity:SetText(string.format("Max crafts: %d  Qty:", maximum))
         if maximum > 0 then amount:Enable() else amount:Disable() end
@@ -288,7 +374,12 @@ local function Paint()
         if #missing > 0 then
             local names = {}
             for _, item in ipairs(missing) do table.insert(names, item.short .. " " .. ItemName(item.itemID)) end
-            label:SetFontObject("GameFontRed")
+            if Kit then
+                local c = Kit.C.DANGER
+                label:SetTextColor(c[1], c[2], c[3], 1)
+            else
+                label:SetFontObject("GameFontRed")
+            end
             label:SetText("Missing: " .. table.concat(names, ", ")); button:Hide()
         else
             local names = {}
@@ -298,8 +389,8 @@ local function Paint()
                 table.insert(names, (step.crafts * recipe.quantityMin) .. " " .. step.name)
             end
             label:SetText(#names > 0 and ("Needs: " .. table.concat(names, ", ") .. " (you can make it)") or "Materials ready")
-            ButtonText(string.format(#plan > 1 and "Make %d (parts first)" or "Make %d", quantity))
-            button:Show(); button:Enable()
+            ButtonText(string.format(#plan > 1 and "Make %d (parts first)" or "Make %d", quantity), "primary", true)
+            button:Show()
         end
     else strip:Hide() end
 end
