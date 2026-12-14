@@ -2,8 +2,9 @@
 
     python -I make_textures.py ..\\KutzUI\\Media\\Textures
 
-* kutz_<name>.tga   256x32 grayscale bar textures. The cast bar colour tints them, so they stay
-                    fairly bright (0.55 - 1.0) and only vary in brightness.
+* kutz_<name>.tga   256x32 grayscale bar textures (13: edged, glass, gradient, soft, stripes, glaze,
+                    carbon, brushed, segments, chrome, dots, grain, wave). The cast bar colour tints
+                    them, so they stay fairly bright (0.55 - 1.0) and only vary in brightness.
 * kutz_mask_<shape>_<aspect>.tga   white RGBA masks whose ALPHA is a rounded rectangle. The cast bar
                     uses one as a mask texture; the file is picked by the bar's width/height ratio so
                     the corners keep a roundish shape (round = corner radius 28% of the height,
@@ -112,6 +113,41 @@ def wave(x, y):
 for name, fn in [("glaze", glaze), ("carbon", carbon), ("brushed", brushed), ("segments", segments),
                  ("chrome", chrome), ("dots", dots), ("grain", grain), ("wave", wave)]:
     make("kutz_%s.tga" % name, fn)
+
+
+# ---- the first five textures --------------------------------------------------------------------------
+# These were drawn straight in 0-255 levels (truncated, not rounded), so they are written the same way and
+# the output matches the files that shipped before this script covered them.
+def make_levels(name, fn):
+    write_tga(name, W, H, [[(lambda g: (g, g, g, 255))(int(fn(x, y))) for x in range(W)] for y in range(H)])
+
+
+def edged(x, y):
+    return 205 if y in (0, H - 1) else 245                      # flat face, darker 1px top/bottom rim
+
+
+def glass(x, y):
+    if y < H // 2:
+        return 255 - 31 * y / 12                                 # bright upper half fading down
+    return 186.3 + 2.93 * (y - H // 2)                           # darker lower half rising back up
+
+
+def gradient(x, y):
+    return 255 - 105 * y / (H - 1)                               # top-lit linear fade
+
+
+def soft(x, y):
+    return 150 + 105 * math.sin(math.pi * y / (H - 1))           # rounded, brightest in the middle
+
+
+def stripes(x, y):
+    band = ((x + y) // 6) % 2                                    # 6px diagonal stripes
+    return 245 - 40 * y / (H - 1) - 28 * band
+
+
+for name, fn in [("edged", edged), ("glass", glass), ("gradient", gradient), ("soft", soft),
+                 ("stripes", stripes)]:
+    make_levels("kutz_%s.tga" % name, fn)
 
 
 # ---- masks ------------------------------------------------------------------------------------------
