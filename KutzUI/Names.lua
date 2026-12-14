@@ -91,6 +91,45 @@ local labels = {}
 -- unit -> { fs = FontString }   (font only)
 local levels = {}
 
+local function Discover()
+    local missing = false
+    for unit, paths in pairs(NAME_SOURCES) do
+        if not labels[unit] then
+            local fs = FindLabel(paths)
+            if fs then labels[unit] = { fs = fs } else missing = true end
+        end
+    end
+    for unit, paths in pairs(LEVEL_SOURCES) do
+        if not levels[unit] then
+            local fs = FindLabel(paths)
+            if fs then levels[unit] = { fs = fs } else missing = true end
+        end
+    end
+    return not missing
+end
+
+local function ApplyAll()
+    local barsOn = ns.BarsActive and ns.BarsActive()
+    if not barsOn then
+        local bonus = ns.NameBonus()
+        for _, st in pairs(labels) do
+            -- keep the chosen font, plus a little extra size, on Blizzard's name label
+            ns.ForceFont(st.fs, st, bonus)
+            local cur = st.fs:GetText()
+            if type(cur) == "string" and not issecret(cur) and cur ~= st.applied then
+                -- Blizzard wrote a new name since we last looked
+                st.orig = cur
+                local new = ns.FormatName(cur)
+                st.applied = new
+                if new ~= cur then st.fs:SetText(new) end
+            end
+        end
+    end
+    for _, st in pairs(levels) do
+        ns.ForceFont(st.fs, st, 0)      -- same size as Blizzard's, our font
+    end
+end
+
 -- Called by the menu whenever an option changes: redo every label from the
 -- text Blizzard last gave it.
 function ns.RefreshNames()
@@ -101,55 +140,41 @@ function ns.RefreshNames()
             st.fs:SetText(new)
         end
     end
+    ApplyAll()
 end
 
-local function Tick()
-    for _, st in pairs(labels) do
-        -- keep the chosen font, plus a little extra size, on Blizzard's name label
-        ns.ForceFont(st.fs, st, ns.NameBonus())
-        local cur = st.fs:GetText()
-        if type(cur) == "string" and not issecret(cur) and cur ~= st.applied then
-            -- Blizzard wrote a new name since we last looked
-            st.orig = cur
-            local new = ns.FormatName(cur)
-            st.applied = new
-            if new ~= cur then st.fs:SetText(new) end
-        end
-    end
-    for _, st in pairs(levels) do
-        ns.ForceFont(st.fs, st, 0)      -- same size as Blizzard's, our font
+local tries = 0
+local function StartupScan()
+    tries = tries + 1
+    local allFound = Discover()
+    ApplyAll()
+    if allFound or tries >= 10 then
+        ns.Ticker.Remove("names_scan")
     end
 end
 
-local acc, tries = 0, 0
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function(self)
-    self:UnregisterEvent("PLAYER_LOGIN")
-    self:SetScript("OnUpdate", function(_, elapsed)
-        acc = acc + elapsed
-        if acc < 0.05 then return end
-        acc = 0
-
-        -- labels can appear a moment after login: keep looking for a while
-        if tries < 300 then
-            tries = tries + 1
-            for unit, paths in pairs(NAME_SOURCES) do
-                if not labels[unit] then
-                    local fs = FindLabel(paths)
-                    if fs then labels[unit] = { fs = fs } end
-                end
-            end
-            for unit, paths in pairs(LEVEL_SOURCES) do
-                if not levels[unit] then
-                    local fs = FindLabel(paths)
-                    if fs then levels[unit] = { fs = fs } end
-                end
-            end
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("PLAYER_TARGET_CHANGED")
+pcall(ev.RegisterUnitEvent, ev, "UNIT_NAME_UPDATE", "player", "target")
+pcall(ev.RegisterUnitEvent, ev, "UNIT_LEVEL", "player", "target")
+ev:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_LOGIN" then
+        self:UnregisterEvent("PLAYER_LOGIN")
+        local allFound = Discover()
+        ApplyAll()
+        if not allFound then
+            tries = 0
+            ns.Ticker.Add("names_scan", 0.5, StartupScan)
         end
-        Tick()
-    end)
+    else
+        if event == "PLAYER_ENTERING_WORLD" then Discover() end
+        ApplyAll()
+    end
 end)
+
+ns.OnFontChanged(ApplyAll)
 
 function ns.DebugNames()
     for unit, paths in pairs(NAME_SOURCES) do

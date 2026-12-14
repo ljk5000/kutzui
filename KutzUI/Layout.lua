@@ -129,21 +129,23 @@ local function CreateToT()
     end)
     f:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    -- ToT doesn't reliably fire unit events, so poll it
-    local acc = 0
-    f:SetScript("OnUpdate", function(self, elapsed)
-        acc = acc + elapsed
-        if acc >= 0.1 then
-            acc = 0
-            local ok, err = pcall(UpdateToT, self)
-            if not ok and not self.errored then
-                self.errored = true
-                ns.Print("ToT frame error (please report): " .. tostring(err))
-            end
+    -- ToT doesn't reliably fire unit events, so poll it on ns.Ticker ONLY while shown
+    local function ToTTick()
+        if not f:IsVisible() then ns.Ticker.Remove("tot_upd"); return end
+        local ok, err = pcall(UpdateToT, f)
+        if not ok and not f.errored then
+            f.errored = true
+            ns.Print("ToT frame error (please report): " .. tostring(err))
         end
+    end
+    f:SetScript("OnShow", function(self)
+        UpdateToT(self)
+        ns.Ticker.Add("tot_upd", 0.1, ToTTick)
     end)
-    f:SetScript("OnShow", UpdateToT)
-
+    f:SetScript("OnHide", function()
+        ns.Ticker.Remove("tot_upd")
+    end)
+    f:Hide()
     RegisterUnitWatch(f)   -- shown exactly when "targettarget" exists
     return f
 end
@@ -165,6 +167,14 @@ local function TimePos()
     return "left"
 end
 
+local function UpdateTimerText(b, mode)
+    if mode == "total" then
+        b.time:SetFormattedText("%.1f / %.1f", b.duration:GetRemainingDuration(), b.duration:GetTotalDuration())
+    else
+        b.time:SetFormattedText("%.1f", b.duration:GetRemainingDuration())
+    end
+end
+
 local function CastOnUpdate(self)
     local mode = TimeMode()
     if self.mode == "manual" then
@@ -180,16 +190,10 @@ local function CastOnUpdate(self)
         end
     elseif self.mode == "timer" then
         -- Secret cast times: the StatusBar animates itself (SetTimerDuration);
-        -- we only refresh the number.
+        -- we only refresh the number (zero closures allocated per frame).
         if mode == "off" then
             self.time:SetText("")
-        elseif not pcall(function()
-            if mode == "total" then
-                self.time:SetFormattedText("%.1f / %.1f", self.duration:GetRemainingDuration(), self.duration:GetTotalDuration())
-            else
-                self.time:SetFormattedText("%.1f", self.duration:GetRemainingDuration())
-            end
-        end) then
+        elseif not pcall(UpdateTimerText, self, mode) then
             self.time:SetText("")
         end
     end
@@ -201,19 +205,21 @@ local function HexToRGB(hex)
     return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
 end
 
+local function ClassRGBInner(unit)
+    if UnitExists(unit) and UnitIsPlayer(unit) then
+        local _, class = UnitClass(unit)
+        local c = class and not issecret(class) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+        if c then return c.r, c.g, c.b end
+    end
+end
+
 -- The colour of one cast bar: the unit's class colour if you asked for that (and it is a player),
 -- else the colour you picked, else the built-in one.
 local function CastRGB(unit)
     local isPlayerBar = (unit == "player")
     if DB then
         if DB[isPlayerBar and "castClassPlayer" or "castClassTarget"] then
-            local ok, r, g, b = pcall(function()
-                if UnitExists(unit) and UnitIsPlayer(unit) then
-                    local _, class = UnitClass(unit)
-                    local c = class and not issecret(class) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-                    if c then return c.r, c.g, c.b end
-                end
-            end)
+            local ok, r, g, b = pcall(ClassRGBInner, unit)
             if ok and r then return r, g, b end
         end
         local hex = DB[isPlayerBar and "castColorPlayer" or "castColorTarget"]
@@ -551,8 +557,15 @@ end
 ---------------------------------------------------------------------------
 -- Layout maths
 ---------------------------------------------------------------------------
+local function SafeNum(v, fallback)
+    if type(v) == "number" and not issecret(v) then return v end
+    return fallback
+end
+
 local function FrameWidth(frame, default)
-    return ((frame and frame:GetWidth()) or default) * ((frame and frame:GetScale()) or 1)
+    local w = frame and SafeNum(frame:GetWidth(), default) or default
+    local s = frame and SafeNum(frame:GetScale(), 1) or 1
+    return w * s
 end
 
 -- how far KutzUI's own bars (UnitBars.lua) stick out past Blizzard's frame toward the screen centre
@@ -714,19 +727,19 @@ end
 -- In combat nothing protected can be moved, so it all waits for combat to end.
 local function FrameAt(frame, isPlayer, gap, y, key)
     if not frame then return true end
-    local s = frame:GetScale() or 1
+    local s = SafeNum(frame:GetScale(), 1)
     local want = WantScale(key)
     if want and math.abs(s - want) > 0.005 then return false end
-    if frame:GetNumPoints() ~= 1 then return false end
+    local npts = frame:GetNumPoints()
+    if issecret(npts) or npts ~= 1 then return false end
     local point, rel, relPoint, ox, oy = frame:GetPoint(1)
+    if issecret(ox) or issecret(oy) then return true end
     local wp, wx, wy = WantPoint(frame, isPlayer, gap, y)
     return point == wp and rel == UIParent and relPoint == "CENTER"
         and ox and oy and math.abs(ox - wx) < 0.5 and math.abs(oy - wy) < 0.5
 end
 
-local watchAcc = 0
-local watchdog = CreateFrame("Frame")
-watchdog:SetScript("OnUpdate", function(_, elapsed)
+local function WatchdogTick()
     if not DB or InCombatLockdown() then return end
     if _G.EditModeManagerFrame and _G.EditModeManagerFrame:IsShown() then return end   -- don't fight Edit Mode
 
@@ -735,14 +748,12 @@ watchdog:SetScript("OnUpdate", function(_, elapsed)
     end
     if not tot then return end          -- module "frames" is off
 
-    watchAcc = watchAcc + elapsed
-    if watchAcc < 0.1 then return end
-    watchAcc = 0
     local gap, y = GetSpread(), DB.groupY
     if not (FrameAt(_G.PlayerFrame, true, gap, y, "player") and FrameAt(_G.TargetFrame, false, gap, y, "target")) then
         ApplyLayout()
     end
-end)
+end
+ns.Ticker.Add("layout_watch", 0.25, WatchdogTick)
 
 ---------------------------------------------------------------------------
 -- What the menu (Menu.lua) uses. It stores your choices in KutzUIDB and then
@@ -766,6 +777,8 @@ local function ResetFrames()
     DB.totOffsetX, DB.totOffsetY = nil, nil
     DB.totColorMode, DB.totColor = nil, nil
     DB.ownBars, DB.barW, DB.barH = nil, nil, nil
+    DB.pic3d, DB.portrait3d, DB.debuffsTop = nil, nil, nil
+    DB.hideFirst, DB.hideLast, DB.nameBonus = nil, nil, nil
     -- hand the frame sizes back to Blizzard (out of combat; otherwise at combat end)
     for _, key in ipairs({ "player", "target", "tot" }) do
         DB.scale[key] = nil
@@ -773,6 +786,7 @@ local function ResetFrames()
         if f and origScale[f] and not InCombatLockdown() then f:SetScale(origScale[f]) end
     end
     ApplyLayout()
+    if ns.RefreshNames then ns.RefreshNames() end
 end
 
 local function ResetCastBars()

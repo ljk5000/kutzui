@@ -276,13 +276,13 @@ local function Step(src)
     if src.pText and src.pBar:IsVisible() then ns.UpdatePowerText(unit, src.pText) end
 end
 
-local acc = 0
-local driver = CreateFrame("Frame")
-driver:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < TICK then return end
-    acc = 0
-    for _, src in ipairs(SOURCES) do
+local function UnitTextTick()
+    if ns.BarsActive and ns.BarsActive() then
+        ns.Ticker.Remove("unittext")
+        return
+    end
+    for i = 1, #SOURCES do
+        local src = SOURCES[i]
         -- an error in one frame must not spam you or stop the others
         local ok, err = pcall(Step, src)
         if not ok and not src.errored then
@@ -290,7 +290,21 @@ driver:SetScript("OnUpdate", function(_, elapsed)
             ns.Print(src.unit .. " text error (please report): " .. tostring(err))
         end
     end
-end)
+end
+
+local function SyncUnitText()
+    if ns.BarsActive and ns.BarsActive() then
+        ns.Ticker.Remove("unittext")
+    else
+        ns.Ticker.Add("unittext", TICK, UnitTextTick)
+    end
+end
+ns.SyncUnitText = SyncUnitText
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:SetScript("OnEvent", SyncUnitText)
 
 function ns.DebugUnits()
     for _, src in ipairs(SOURCES) do

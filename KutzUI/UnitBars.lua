@@ -117,18 +117,20 @@ end
 -- Our square portrait is centred on Blizzard's round one; the bars run on from it toward the middle of
 -- the screen (Player: to the right, Target: to the left).
 ---------------------------------------------------------------------------
+local function Num(v) return type(v) == "number" and not issecret(v) and v or nil end
+
 function ns.BarsExtra(unit)
     local cfg = UNITS[unit]
     if not (cfg and On() and bars[unit]) then return 0 end
     local frame = _G[cfg.frame]
     if not frame then return 0 end
-    local s = frame:GetScale() or 1
-    local width = frame:GetWidth() or 232
+    local s = Num(frame:GetScale()) or 1
+    local width = Num(frame:GetWidth()) or 232
     local cx                                     -- the portrait's centre, from the frame's left, in the frame's own units
     local portrait = Find(cfg.portrait)
-    local fl = frame:GetLeft()
+    local fl = Num(frame:GetLeft())
     if portrait and fl then
-        local pc = portrait:GetCenter()
+        local pc = Num(portrait:GetCenter())
         if pc then cx = pc - fl end
     end
     if not (cx and cx > 0 and cx < width) then cx = cfg.fallbackCx end      -- not laid out yet: Blizzard's own numbers
@@ -179,13 +181,36 @@ end
 -- alpha Blizzard's own OnUpdate rewrites every frame while it is shown. Setting its alpha to 0 is not
 -- enough (which of the two scripts runs last is not ours to decide), so it is also hidden: Blizzard's
 -- flash code only runs for a shown texture, and only shows it again on a status event.
+-- Only run the per-frame flasher while combat/resting/target glow can actually be active.
 local flasher = CreateFrame("Frame")
-flasher:SetScript("OnUpdate", function()
+flasher:Hide()
+
+local function FlasherStep()
     for o in pairs(fastList) do
         if o:GetAlpha() ~= 0 then o:SetAlpha(0) end
         if o:IsShown() then o:Hide() end
     end
-end)
+end
+
+local function SyncFlasher()
+    local need = next(fastList) ~= nil and (
+        (UnitAffectingCombat and UnitAffectingCombat("player"))
+        or (_G.IsResting and _G.IsResting())
+        or UnitExists("target")
+    )
+    if next(fastList) ~= nil then FlasherStep() end
+    if need then
+        if not flasher:IsShown() then
+            flasher:SetScript("OnUpdate", FlasherStep)
+            flasher:Show()
+        end
+    else
+        if flasher:IsShown() or flasher:GetScript("OnUpdate") then
+            flasher:SetScript("OnUpdate", nil)
+            flasher:Hide()
+        end
+    end
+end
 
 ---------------------------------------------------------------------------
 -- Our frame for one unit
@@ -231,9 +256,7 @@ local function Create(unit)
     -- right corner: a little zoom, and the picture shifted down and to the right (the window into the
     -- texture starts nearer its top-left), so that corner is cut off without cropping the face much
     box.pic:SetTexCoord(0.05, 0.87, 0.05, 0.87)
-    box.model = CreateFrame("PlayerModel", nil, box)
-    box.model:SetAllPoints()
-    box.model:Hide()
+    box.model = false   -- lazy-created only when 3D portrait is enabled
     f.box = box
     f.divider = f:CreateTexture(nil, "OVERLAY")                  -- the line between portrait and bars
     f.divider:SetColorTexture(0.95, 0.78, 0.30, 1)
@@ -275,6 +298,7 @@ local function Create(unit)
     ns.StyleText(f.powerText, POWER_SIZE)
     f.powerText:SetJustifyH("CENTER")
     f.powerText:SetPoint("CENTER", phold, "CENTER", 0, 0)
+    f.pwText = { center = f.powerText }
 
     f:SetScript("OnEnter", function(self)
         if UnitExists(self.unit) then
@@ -289,12 +313,20 @@ local function Create(unit)
     return f
 end
 
+local function EnsureModel(box)
+    if not box.model then
+        local m = CreateFrame("PlayerModel", nil, box)
+        m:SetAllPoints()
+        m:Hide()
+        box.model = m
+    end
+    return box.model
+end
+
 -- Where the bars go. oUF-style: our own frame hangs off UIParent at absolute coordinates, never off a
 -- Blizzard piece (the client refuses some anchors to Blizzard's protected frames, and its refusal is what
 -- left the player bar missing). The spot is measured from Blizzard's portrait on screen; if that can't be
 -- read (not laid out yet, or hidden values) it is worked out from Blizzard's frame and its usual layout.
-local function Num(v) return type(v) == "number" and not issecret(v) and v or nil end
-
 local function Measure(cfg)
     local ui = Num(UIParent:GetEffectiveScale()) or 1
     local portrait = Find(cfg.portrait)
@@ -314,21 +346,24 @@ local function Measure(cfg)
     end
 end
 
+local function SetBarPoint(f, x, y, half)
+    f:ClearAllPoints()
+    if f.cfg.side == "right" then
+        f:SetPoint("LEFT", UIParent, "BOTTOMLEFT", x - half, y)         -- our portrait centred where Blizzard's is
+    else
+        f:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", x + half, y)
+    end
+end
+
 function ns.BarsPlace(f)
     local x, y, how = Measure(f.cfg)
     if not x then return false end
     local half = TotalH() / 2
-    local key = string.format("%.1f:%.1f:%d", x, y, half)
-    if f.placeKey == key then return true end
-    local ok = pcall(function()
-        f:ClearAllPoints()
-        if f.cfg.side == "right" then
-            f:SetPoint("LEFT", UIParent, "BOTTOMLEFT", x - half, y)         -- our portrait centred where Blizzard's is
-        else
-            f:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", x + half, y)
-        end
-    end)
-    if ok then f.placeKey, f.placedBy, f.placeX, f.placeY = key, how, x, y end
+    if f.placeKey and math.abs(f.placeX - x) < 0.05 and math.abs(f.placeY - y) < 0.05 and f.placeHalf == half then
+        return true
+    end
+    local ok = pcall(SetBarPoint, f, x, y, half)
+    if ok then f.placeKey, f.placedBy, f.placeX, f.placeY, f.placeHalf = true, how, x, y, half end
     return ok
 end
 
@@ -358,7 +393,11 @@ local function Arrange(f)
     f.divider:SetPoint("BOTTOM" .. near, f, "BOTTOM" .. near, right and H or -H, 1)
     local want3d = Use3D(f.unit)
     f.box.pic:SetShown(not want3d)
-    f.box.model:SetShown(want3d)
+    if want3d then
+        EnsureModel(f.box):Show()
+    elseif f.box.model then
+        f.box.model:Hide()
+    end
     f.dirty = true
 
     f.health:ClearAllPoints()
@@ -388,11 +427,14 @@ end
 ---------------------------------------------------------------------------
 -- Turning the bars on / off and re-arranging them (never in combat)
 ---------------------------------------------------------------------------
+local SyncUpdateTicker
+
 local function Apply()
     if InCombatLockdown() then pending = true; return end
     pending = false
     local on = On()
-    for _, unit in ipairs(ORDER) do
+    for i = 1, #ORDER do
+        local unit = ORDER[i]
         local cfg = UNITS[unit]
         local f = bars[unit]
         if on and not f and Find(cfg.portrait) then f = Create(unit) end
@@ -408,6 +450,9 @@ local function Apply()
         end
         SetReplaced(cfg, on and f ~= nil)
     end
+    SyncFlasher()
+    if SyncUpdateTicker then SyncUpdateTicker() end
+    if ns.SyncUnitText then ns.SyncUnitText() end
 end
 ns.BarsApply = Apply
 
@@ -423,15 +468,17 @@ local function PowerColor(unit)
     return 0.2, 0.4, 0.9
 end
 
+local function RefreshModel3D(model, u)
+    model:SetUnit(u)
+    model:SetPortraitZoom(1)
+end
+
 local function RefreshPortrait(f)
     local u = f.unit
     if not UnitExists(u) then return end
     f.dirty = false
     if Use3D(u) then
-        pcall(function()
-            f.box.model:SetUnit(u)
-            f.box.model:SetPortraitZoom(1)
-        end)
+        pcall(RefreshModel3D, EnsureModel(f.box), u)
     else
         pcall(SetPortraitTexture, f.box.pic, u)
     end
@@ -462,7 +509,7 @@ local function Update(f)
         f.power:SetStatusBarColor(PowerColor(u))
         f.power:SetMinMaxValues(0, max)
         f.power:SetValue(UnitPower(u, pType))
-        ns.UpdatePowerText(u, { center = f.powerText })
+        ns.UpdatePowerText(u, f.pwText)
     end
 end
 
@@ -479,38 +526,42 @@ local function AuraContainer()
     if type(c) == "table" and c.SetPoint then return c end
 end
 
+local function PlaceBuffsInner(f, c)
+    if not buffs.set then
+        local dir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
+        if c.SetFlowLayoutAnchorPoint then c:SetFlowLayoutAnchorPoint("TOPRIGHT") end
+        if c.SetFlowLayoutGrowthDirection and dir then c:SetFlowLayoutGrowthDirection(dir.Left, dir.Down) end
+        buffs.set = true
+    end
+    if c.SetFlowLayoutSpacing then c:SetFlowLayoutSpacing(BUFF_GAP, BUFF_GAP) end     -- Blizzard's own gap is 3
+    local _, rel = c:GetPoint(1)
+    if rel ~= f then
+        c:ClearAllPoints()
+        c:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", 0, -(BORDER_OUT + 2))
+    end
+    buffs.moved = true
+end
+
 function PlaceBuffs()
     local f, c = bars.target, AuraContainer()
     if not (f and c and On()) then return end
-    local ok, err = pcall(function()
-        if not buffs.set then
-            local dir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
-            if c.SetFlowLayoutAnchorPoint then c:SetFlowLayoutAnchorPoint("TOPRIGHT") end
-            if c.SetFlowLayoutGrowthDirection and dir then c:SetFlowLayoutGrowthDirection(dir.Left, dir.Down) end
-            buffs.set = true
-        end
-        if c.SetFlowLayoutSpacing then c:SetFlowLayoutSpacing(BUFF_GAP, BUFF_GAP) end     -- Blizzard's own gap is 3
-        local _, rel = c:GetPoint(1)
-        if rel ~= f then
-            c:ClearAllPoints()
-            c:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", 0, -(BORDER_OUT + 2))
-        end
-        buffs.moved = true
-    end)
+    local ok, err = pcall(PlaceBuffsInner, f, c)
     buffs.err = (not ok) and tostring(err) or nil
+end
+
+local function RestoreBuffsInner(c)
+    local dir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
+    if c.SetFlowLayoutAnchorPoint then c:SetFlowLayoutAnchorPoint("TOPLEFT") end
+    if c.SetFlowLayoutGrowthDirection and dir then c:SetFlowLayoutGrowthDirection(dir.Right, dir.Down) end
+    if c.SetFlowLayoutSpacing then c:SetFlowLayoutSpacing(3, 3) end
+    -- Blizzard puts it back under its own frame the next time it lays the auras out (or after /reload)
 end
 
 function RestoreBuffs()
     local c = AuraContainer()
     if not (c and buffs.set) then return end
     buffs.set, buffs.moved = false, false
-    pcall(function()
-        local dir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
-        if c.SetFlowLayoutAnchorPoint then c:SetFlowLayoutAnchorPoint("TOPLEFT") end
-        if c.SetFlowLayoutGrowthDirection and dir then c:SetFlowLayoutGrowthDirection(dir.Right, dir.Down) end
-        if c.SetFlowLayoutSpacing then c:SetFlowLayoutSpacing(3, 3) end
-        -- Blizzard puts it back under its own frame the next time it lays the auras out (or after /reload)
-    end)
+    pcall(RestoreBuffsInner, c)
 end
 
 ---------------------------------------------------------------------------
@@ -548,23 +599,65 @@ end
 
 -- Blizzard shows other players' debuffs on a hostile creature only if they matter; we keep it simple:
 -- on a creature, only yours; on a player or a friend, all of them.
-local function DebuffFilters()
-    if UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsPlayer("target") then
-        return { isFromPlayerOrPlayerPet = true }
-    end
-    return {}
+local FILTER_MINE = { isFromPlayerOrPlayerPet = true }
+local FILTER_ALL  = {}
+local function DebuffFilters(mineOnly)
+    return mineOnly and FILTER_MINE or FILTER_ALL
+end
+
+local function DisableDebuffsInner(c) c:SetEnabled(false); c:Hide() end
+local function RestoreBlizzDebuffsInner(bc)
+    local d = _G.TargetFrameAuraContainerDefaults
+    bc:SetDebuffFilterString(d and d.DebuffFilterString or "HARMFUL|INCLUDE_NAME_PLATE_ONLY")
 end
 
 local function RestoreDebuffs()
     local bc = AuraContainer()
     if debuffs.c and debuffs.shown ~= false then
-        pcall(function() debuffs.c:SetEnabled(false); debuffs.c:Hide() end)
+        pcall(DisableDebuffsInner, debuffs.c)
         debuffs.shown = false
     end
     if bc and debuffs.hid then
         debuffs.hid = false
-        local d = _G.TargetFrameAuraContainerDefaults
-        pcall(function() bc:SetDebuffFilterString(d and d.DebuffFilterString or "HARMFUL|INCLUDE_NAME_PLATE_ONLY") end)
+        pcall(RestoreBlizzDebuffsInner, bc)
+    end
+end
+
+local function PlaceDebuffsInner(f, bc)
+    if not debuffs.c then
+        local c = CreateFrame("AuraContainer", "KutzTargetDebuffs", UIParent, "CustomAuraContainerTemplate")
+        local dir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
+        c:SetUnit("target")
+        c:SetFlowLayoutAnchorPoint("BOTTOMLEFT")
+        if dir then c:SetFlowLayoutGrowthDirection(dir.Right, dir.Up) end
+        c:AddAuraGroup("debuffs", "HARMFUL|INCLUDE_NAME_PLATE_ONLY", {
+            maxFrameCount = 16,
+            initializeFrame = InitDebuffButton,
+            layout = { elementSpacing = BUFF_GAP, lineSpacing = BUFF_GAP },
+        })
+        c:SetEnabled(true)
+        debuffs.c, debuffs.shown = c, true
+    end
+    local c = debuffs.c
+    if debuffs.shown ~= true then c:Show(); c:SetEnabled(true); debuffs.shown = true end
+    local _, rel = c:GetPoint(1)
+    if rel ~= f then
+        c:ClearAllPoints()
+        c:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, BORDER_OUT + 2)
+    end
+    local w = math.floor((f:GetWidth() or 0) / (DEBUFF_SIZE + BUFF_GAP)) * (DEBUFF_SIZE + BUFF_GAP)
+    if w >= DEBUFF_SIZE and debuffs.lineW ~= w then
+        debuffs.lineW = w
+        c:SetFlowLayoutMaximumLineSize(w)
+    end
+    local mineOnly = (UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsPlayer("target")) and true or false
+    if debuffs.key ~= mineOnly then
+        debuffs.key = mineOnly
+        c:SetAuraGroupCandidateFilters("debuffs", DebuffFilters(mineOnly))
+    end
+    if not debuffs.hid then                      -- ours works: now Blizzard's own debuff group can go
+        bc:SetDebuffFilterString("HARMFUL|CANCELABLE")
+        debuffs.hid = true
     end
 end
 
@@ -572,85 +665,16 @@ local function PlaceDebuffs()
     local f, bc = bars.target, AuraContainer()
     if not (f and bc and DebuffsWanted()) then RestoreDebuffs(); return end
     if debuffs.failed then return end
-    local ok, err = pcall(function()
-        if not debuffs.c then
-            local c = CreateFrame("AuraContainer", "KutzTargetDebuffs", UIParent, "CustomAuraContainerTemplate")
-            local dir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
-            c:SetUnit("target")
-            c:SetFlowLayoutAnchorPoint("BOTTOMLEFT")
-            if dir then c:SetFlowLayoutGrowthDirection(dir.Right, dir.Up) end
-            c:AddAuraGroup("debuffs", "HARMFUL|INCLUDE_NAME_PLATE_ONLY", {
-                maxFrameCount = 16,
-                initializeFrame = InitDebuffButton,
-                layout = { elementSpacing = BUFF_GAP, lineSpacing = BUFF_GAP },
-            })
-            c:SetEnabled(true)
-            debuffs.c, debuffs.shown = c, true
-        end
-        local c = debuffs.c
-        if debuffs.shown ~= true then c:Show(); c:SetEnabled(true); debuffs.shown = true end
-        local _, rel = c:GetPoint(1)
-        if rel ~= f then
-            c:ClearAllPoints()
-            c:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, BORDER_OUT + 2)
-        end
-        local w = math.floor((f:GetWidth() or 0) / (DEBUFF_SIZE + BUFF_GAP)) * (DEBUFF_SIZE + BUFF_GAP)
-        if w >= DEBUFF_SIZE and debuffs.lineW ~= w then
-            debuffs.lineW = w
-            c:SetFlowLayoutMaximumLineSize(w)
-        end
-        local key = tostring(UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsPlayer("target"))
-        if debuffs.key ~= key then
-            debuffs.key = key
-            c:SetAuraGroupCandidateFilters("debuffs", DebuffFilters())
-        end
-        if not debuffs.hid then                      -- ours works: now Blizzard's own debuff group can go
-            bc:SetDebuffFilterString("HARMFUL|CANCELABLE")
-            debuffs.hid = true
-        end
-    end)
+    local ok, err = pcall(PlaceDebuffsInner, f, bc)
     if not ok then
         debuffs.failed, debuffs.err = true, tostring(err)     -- one try; /kutz debug says why
         RestoreDebuffs()
     end
 end
 
-local acc, hideAcc = 0, 0
-local driver = CreateFrame("Frame")
-driver:SetScript("OnUpdate", function(_, elapsed)
-    acc, hideAcc = acc + elapsed, hideAcc + elapsed
-
-    -- Blizzard re-shows / re-fades its pieces now and then: keep them invisible (alpha is allowed in combat)
-    if hideAcc >= 0.25 then
-        hideAcc = 0
-        local on = On()
-        for _, unit in ipairs(ORDER) do
-            if on and bars[unit] then SetReplaced(UNITS[unit], true) end
-        end
-        if on then PlaceBuffs() else RestoreBuffs() end
-        PlaceDebuffs()                                       -- (puts Blizzard's debuffs back when off)
-        if not InCombatLockdown() and on then
-            for _, unit in ipairs(ORDER) do                     -- follow Blizzard's frame if Layout moved it
-                if bars[unit] then ns.BarsPlace(bars[unit]) end
-            end
-        end
-        if not InCombatLockdown() then
-            -- first frame creation can wait for Blizzard's frames to exist; a change made in combat waits too
-            local need = pending
-            if on then
-                for _, unit in ipairs(ORDER) do
-                    local b = bars[unit]
-                    if not b and Find(UNITS[unit].portrait) then need = true end
-                    if b and not b.placeKey then need = true end                  -- not placed yet: try again
-                end
-            end
-            if need then pcall(Apply) end
-        end
-    end
-
-    if acc < 0.1 then return end
-    acc = 0
-    for _, unit in ipairs(ORDER) do
+local function UpdateBarsTick()
+    for i = 1, #ORDER do
+        local unit = ORDER[i]
         local f = bars[unit]
         if f and f:IsVisible() then
             local ok, err = pcall(Update, f)
@@ -660,32 +684,93 @@ driver:SetScript("OnUpdate", function(_, elapsed)
             end
         end
     end
-end)
+end
+
+local function MaintTick()
+    local on = On()
+    for i = 1, #ORDER do
+        local unit = ORDER[i]
+        if on and bars[unit] then SetReplaced(UNITS[unit], true) end
+    end
+    if on then PlaceBuffs() else RestoreBuffs() end
+    PlaceDebuffs()                                       -- (puts Blizzard's debuffs back when off)
+    if not InCombatLockdown() and on then
+        for i = 1, #ORDER do                             -- follow Blizzard's frame if Layout moved it
+            local b = bars[ORDER[i]]
+            if b then ns.BarsPlace(b) end
+        end
+    end
+    if not InCombatLockdown() then
+        -- first frame creation can wait for Blizzard's frames to exist; a change made in combat waits too
+        local need = pending
+        if on then
+            for i = 1, #ORDER do
+                local unit = ORDER[i]
+                local b = bars[unit]
+                if not b and Find(UNITS[unit].portrait) then need = true end
+                if b and not b.placeKey then need = true end                  -- not placed yet: try again
+            end
+        end
+        if need then pcall(Apply) end
+    end
+end
+
+SyncUpdateTicker = function()
+    if On() then
+        ns.Ticker.Add("unitbars_upd", 0.1, UpdateBarsTick)
+        ns.Ticker.Add("unitbars_maint", 0.25, MaintTick)
+    else
+        ns.Ticker.Remove("unitbars_upd")
+        ns.Ticker.Add("unitbars_maint", 0.5, MaintTick)
+    end
+end
+SyncUpdateTicker()
+
+local function UpdateAllDebuffsInner(c) c:UpdateAllAuras() end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+ev:RegisterEvent("PLAYER_UPDATE_RESTING")
 ev:RegisterEvent("PLAYER_TARGET_CHANGED")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-ev:RegisterEvent("UNIT_PORTRAIT_UPDATE")
-ev:RegisterEvent("UNIT_MODEL_CHANGED")
-for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH" }) do pcall(ev.RegisterUnitEvent, ev, e, "player", "target") end
+for _, e in ipairs({
+    "UNIT_HEALTH", "UNIT_MAXHEALTH",
+    "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
+    "UNIT_NAME_UPDATE", "UNIT_PORTRAIT_UPDATE", "UNIT_MODEL_CHANGED",
+}) do
+    pcall(ev.RegisterUnitEvent, ev, e, "player", "target")
+end
 ev:SetScript("OnEvent", function(_, event, unit)
-    -- a new target, a new world, or a hit: the bars refresh on the next frame, not up to 0.1 s later
-    if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        acc = 1
-    end
-    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        return                                                     -- the portrait stays as it is
+    if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_UPDATE_RESTING" then
+        SyncFlasher()
+        return
     elseif event == "PLAYER_REGEN_ENABLED" then
+        SyncFlasher()
         if pending then pcall(Apply) end
-    elseif event == "PLAYER_TARGET_CHANGED" and debuffs.c then
-        debuffs.key = nil                                          -- friend / creature may have changed: filters re-chosen
-        for _, u in ipairs(ORDER) do if bars[u] then bars[u].dirty = true end end
-        pcall(function() debuffs.c:UpdateAllAuras() end)
+        return
+    end
+    -- a new target, a new world, or a health/power/name change: refresh on the next frame, not up to 0.1 s later
+    ns.Ticker.Wake("unitbars_upd")
+    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH"
+        or event == "UNIT_POWER_UPDATE" or event == "UNIT_MAXPOWER"
+        or event == "UNIT_DISPLAYPOWER" or event == "UNIT_NAME_UPDATE" then
+        return                                                     -- the portrait stays as it is
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        SyncFlasher()
+        if bars.target then bars.target.dirty = true end           -- only target portrait changed, not player's
+        if debuffs.c then
+            debuffs.key = nil                                      -- friend / creature may have changed: filters re-chosen
+            pcall(UpdateAllDebuffsInner, debuffs.c)
+        end
     elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
-        for _, u in ipairs(ORDER) do if bars[u] and unit == u then bars[u].dirty = true end end
-    else                                                           -- target changed / entered the world
-        for _, u in ipairs(ORDER) do if bars[u] then bars[u].dirty = true end end
+        if unit and bars[unit] then bars[unit].dirty = true end
+    else                                                           -- entered the world
+        SyncFlasher()
+        for i = 1, #ORDER do
+            local b = bars[ORDER[i]]
+            if b then b.dirty = true end
+        end
     end
 end)
 
