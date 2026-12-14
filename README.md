@@ -402,7 +402,7 @@ KutzUI changes Blizzard's frames: player, target, and party frames, cast bars, n
 the combat log, tooltips, minimap buttons, and fonts. Another addon that restyles the same thing
 can fight it. Turn off KutzUI's module for that part and `/reload`.
 
-It is used day to day alongside Questie. Other combinations have not been tried.
+It is used day to day alongside Polestar. Other combinations have not been tried.
 
 The combat log's text is sealed. Presets only change Blizzard's saved filter settings, then
 reload. KutzUI's own log is built from `UNIT_COMBAT`, your casts, deaths, and the damage meter.
