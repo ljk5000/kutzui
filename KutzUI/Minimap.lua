@@ -72,27 +72,43 @@ function ns.MMShown(key)
     return v
 end
 
-local dirty = true
+local refsDirty = true
+local cachedBlizz = {}       -- [i] = { f1, f2 }
+local cachedAddons = {}      -- { { name=, frame= }, ... }
+
+local function ByName(a, b) return a.name < b.name end
+
+local function Wake()
+    refsDirty = true
+    ns.Ticker.Wake("minimap")
+end
 
 function ns.SetMMShown(key, show)
     if not KutzUIDB then return end
     KutzUIDB.mmShow = KutzUIDB.mmShow or {}
     KutzUIDB.mmShow[key] = show and true or false
-    dirty = true
+    Wake()
 end
 
--- the buttons other addons put on the minimap, found by name; { {name=, frame=}, ... }
-function ns.MMAddonButtons()
+local function ScanAddonButtons()
     local list = {}
     local m = Mini()
     if not (m and m.GetChildren) then return list end
-    for _, child in ipairs({ m:GetChildren() }) do
+    local children = { m:GetChildren() }
+    for i = 1, #children do
+        local child = children[i]
         local name = child.GetName and child:GetName()
         local addon = name and name:match("^LibDBIcon10_(.+)$")
         if addon then list[#list + 1] = { name = addon, frame = child } end
     end
-    table.sort(list, function(a, b) return a.name < b.name end)
+    table.sort(list, ByName)
     return list
+end
+
+-- the buttons other addons put on the minimap, found by name; { {name=, frame=}, ... }
+function ns.MMAddonButtons()
+    cachedAddons = ScanAddonButtons()
+    return cachedAddons
 end
 
 function ns.MMAddonShown(name)
@@ -104,7 +120,7 @@ function ns.SetMMAddonShown(name, show)
     if not KutzUIDB then return end
     KutzUIDB.mmAddon = KutzUIDB.mmAddon or {}
     KutzUIDB.mmAddon[name] = show and true or false
-    dirty = true
+    Wake()
 end
 
 function ns.SetAllMMAddonShown(show)
@@ -127,7 +143,7 @@ end
 
 function ns.SetMMClockMode(key)
     if KutzUIDB then KutzUIDB.mmClock = key end
-    dirty = true
+    Wake()
 end
 
 ---------------------------------------------------------------------------
@@ -163,42 +179,51 @@ local function PlaceClock(mode)
     clock:SetPoint(wantPoint, wantRel, wantRelPoint, wx, wy)
 end
 
+local function RebuildCache()
+    for i = 1, #ns.MM_BUTTONS do
+        local list = ns.MM_BUTTONS[i].frames()
+        local slot = cachedBlizz[i]
+        if not slot then slot = {}; cachedBlizz[i] = slot end
+        slot[1], slot[2] = list[1], list[2]
+    end
+    cachedAddons = ScanAddonButtons()
+end
+
 local function Tick()
-    for _, b in ipairs(ns.MM_BUTTONS) do
+    if refsDirty then
+        RebuildCache()
+        refsDirty = false
+    end
+    for i = 1, #ns.MM_BUTTONS do
+        local b = ns.MM_BUTTONS[i]
         local show = ns.MMShown(b.key)
-        local list = b.frames()
-        for i = 1, 2 do                                 -- at most two frames per entry (zoom + / -)
-            if list[i] then Apply(list[i], show) end
+        local slot = cachedBlizz[i]
+        if slot then
+            if slot[1] then Apply(slot[1], show) end
+            if slot[2] then Apply(slot[2], show) end
         end
     end
-    for _, b in ipairs(ns.MMAddonButtons()) do Apply(b.frame, ns.MMAddonShown(b.name)) end
+    for i = 1, #cachedAddons do
+        local b = cachedAddons[i]
+        Apply(b.frame, ns.MMAddonShown(b.name))
+    end
     PlaceClock(ns.MMClockMode())
     -- the coordinates under the map are Blizzard's own text; it only fills them in while this game setting is on
     if ns.MMShown("coords") and GetCVar("minimapShowPlayerCoords") ~= "1" then pcall(SetCVar, "minimapShowPlayerCoords", "1") end
 end
+ns.Ticker.Add("minimap", 1.0, Tick)
 
-local acc = 0
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("ADDON_LOADED")
-ev:SetScript("OnEvent", function() dirty = true end)
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.5 and not dirty then return end
-    acc = 0
-    dirty = false
-    local ok, err = pcall(Tick)
-    if not ok and not ns.minimapErrored then
-        ns.minimapErrored = true
-        ns.Print("minimap error (please report): " .. tostring(err))
-    end
-end)
+ev:SetScript("OnEvent", function() Wake() end)
 
 function ns.ResetMinimap()
     if not KutzUIDB then return end
     KutzUIDB.mmShow, KutzUIDB.mmAddon, KutzUIDB.mmClock, KutzUIDB.mmMapCoords = nil, nil, nil, nil
-    dirty = true
+    if ns.SyncMapCoords then ns.SyncMapCoords() end
+    Wake()
 end
 
 -- everything back the way Blizzard has it
@@ -208,7 +233,7 @@ function ns.ShowEverythingOnMinimap()
     for _, b in ipairs(ns.MM_BUTTONS) do KutzUIDB.mmShow[b.key] = true end
     ns.SetAllMMAddonShown(true)
     KutzUIDB.mmClock = "default"
-    dirty = true
+    Wake()
 end
 
 ns.RegisterDebug(function()

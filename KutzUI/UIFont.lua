@@ -126,39 +126,39 @@ local function Apply()
     end
 end
 
+local function UIFontTick()
+    -- Load-on-demand Blizzard windows (professions, talents ...) can define fonts
+    -- when they load; look for those for a while after login / after each change.
+    if dirty or scans < 20 then
+        scans = scans + 1
+        Apply()
+    end
+    if scans >= 20 and not dirty then
+        ns.Ticker.Remove("uifont")
+    end
+end
+
 -- called by the menu / the font picker whenever a setting changes
 function ns.RefreshUIFont()
     dirty = true
     scans = 0                    -- also look again for late-loading windows' fonts
     for name in pairs(missing) do missing[name] = nil end
+    ns.Ticker.Add("uifont", 0.5, UIFontTick)
 end
 
-local acc = 0
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("ADDON_LOADED")
 ev:SetScript("OnEvent", function(self, event, arg1)
     if event == "PLAYER_LOGIN" then
+        self:UnregisterEvent("PLAYER_LOGIN")
         dirty = true
-        self:SetScript("OnUpdate", function(_, elapsed)
-            acc = acc + elapsed
-            if acc < 0.5 then return end
-            acc = 0
-            -- Load-on-demand Blizzard windows (professions, talents ...) can define fonts
-            -- when they load; look for those for a while after login / after each change.
-            if dirty or scans < 20 then
-                scans = scans + 1
-                local ok, err = pcall(Apply)
-                if not ok and not ns.uiFontErrored then
-                    ns.uiFontErrored = true
-                    ns.Print("game font error (please report): " .. tostring(err))
-                end
-            end
-        end)
+        ns.Ticker.Add("uifont", 0.5, UIFontTick)
     elseif event == "ADDON_LOADED" and type(arg1) == "string" and arg1:find("^Blizzard_") then
         scans = math.min(scans, 15)      -- a Blizzard window just loaded: check its fonts soon
         for name in pairs(missing) do missing[name] = nil end
         dirty = true
+        ns.Ticker.Add("uifont", 0.5, UIFontTick)
     end
 end)
 

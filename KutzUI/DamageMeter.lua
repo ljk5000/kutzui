@@ -33,8 +33,11 @@ function ns.DMMode()
     return (KutzUIDB and KutzUIDB.dmMode) or "both"
 end
 
+local SyncHover
+
 function ns.SetDMMode(mode)
     if KutzUIDB then KutzUIDB.dmMode = (mode ~= "both") and mode or nil end
+    ns.Ticker.Wake("damagemeter")
 end
 
 function ns.DMEnabled()
@@ -64,6 +67,8 @@ end
 function ns.SetDMEnabled(on)
     SetCVar(CVAR, on and "1" or "0")
     if on and not ns.DMCodeLoaded() then ns.DMLoadCode() end
+    ns.Ticker.Wake("damagemeter")
+    if SyncHover then SyncHover() end
 end
 
 -- true, or false + the game's reason (for example "not available in this game mode")
@@ -108,6 +113,16 @@ local function ApplyMeter()
 end
 
 local hiddenLog = false                      -- have WE hidden the combat log?
+local QB_NAMES = {
+    "CombatLogQuickButtonFrameButton1",
+    "CombatLogQuickButtonFrameButton2",
+    "CombatLogQuickButtonFrameButton3",
+    "CombatLogQuickButtonFrameButton4",
+    "CombatLogQuickButtonFrameButton5",
+    "CombatLogQuickButtonFrameButton6",
+}
+local qbCache = {}
+local qbExtraCache
 
 local function ApplyLog()
     local cl = _G.ChatFrame2
@@ -125,8 +140,15 @@ local function ApplyLog()
     end
     -- its filter buttons (children of a protected bar; out of combat only for the mouse)
     if not InCombatLockdown() then
-        for i = 1, 6 do ns.SetFrameHidden(_G["CombatLogQuickButtonFrameButton" .. i], swapped) end
-        ns.SetFrameHidden(_G.CombatLogQuickButtonFrame_CustomAdditionalFilterButton, swapped)
+        for i = 1, 6 do
+            local b = qbCache[i] or _G[QB_NAMES[i]]
+            if b then
+                qbCache[i] = b
+                ns.SetFrameHidden(b, swapped)
+            end
+        end
+        qbExtraCache = qbExtraCache or _G.CombatLogQuickButtonFrame_CustomAdditionalFilterButton
+        if qbExtraCache then ns.SetFrameHidden(qbExtraCache, swapped) end
     end
 end
 
@@ -139,6 +161,7 @@ local function Tick()
     end
     ApplyMeter()
     ApplyLog()
+    if SyncHover then SyncHover() end
 end
 
 ---------------------------------------------------------------------------
@@ -183,23 +206,7 @@ ns.RegisterSlash("meter", function(arg)
     ns.Print("showing: " .. ns.DMMode())
 end)
 
-local acc, fastAcc = 0, 0
-local ev = CreateFrame("Frame")
-ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-ev:SetScript("OnEvent", function() Tick() end)
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    fastAcc = fastAcc + elapsed
-    if acc >= 0.25 then
-        acc = 0
-        local ok, err = pcall(Tick)
-        if not ok and not ns.damageMeterErrored then
-            ns.damageMeterErrored = true
-            ns.Print("damage meter swap error (please report): " .. tostring(err))
-        end
-    end
-    if fastAcc < 0.1 then return end
-    fastAcc = 0
+local function HoverTick()
     local cl = _G.ChatFrame2
     local want = ns.DMButtonEnabled() and cl and cl:IsShown() and ns.DMEnabled() and (ns.DMAvailable())
     if not want then
@@ -210,13 +217,40 @@ ev:SetScript("OnUpdate", function(_, elapsed)
         MakeButton()
         button:SetPoint("TOPRIGHT", cl, "TOPRIGHT", -2, -2)
     end
-    button.text:SetText(ns.DMMode() == "meter" and "Log" or "Meter")
+    local label = ns.DMMode() == "meter" and "Log" or "Meter"
+    if button.lastLabel ~= label then
+        button.lastLabel = label
+        button.text:SetText(label)
+    end
     local over = cl:IsMouseOver() or button:IsMouseOver()
     if over ~= button.shown then
         button.shown = over
         button:SetAlpha(over and 0.9 or 0)
         button:EnableMouse(over)
     end
+end
+
+SyncHover = function()
+    if ns.DMButtonEnabled() and ns.DMEnabled() then
+        ns.Ticker.Add("damagemeter_hover", 0.1, HoverTick)
+    else
+        ns.Ticker.Remove("damagemeter_hover")
+        if button and button.shown then button.shown = false; button:SetAlpha(0); button:EnableMouse(false) end
+    end
+end
+
+ns.Ticker.Add("damagemeter", 0.5, Tick)
+SyncHover()
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("CVAR_UPDATE")
+ev:RegisterEvent("ADDON_LOADED")
+ev:SetScript("OnEvent", function(_, event, arg1)
+    if event == "CVAR_UPDATE" and type(arg1) == "string" and arg1:lower() ~= CVAR:lower() then return end
+    if event == "ADDON_LOADED" and arg1 ~= "Blizzard_DamageMeter" then return end
+    Tick()
 end)
 
 ns.RegisterDebug(function()

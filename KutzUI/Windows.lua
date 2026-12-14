@@ -57,6 +57,29 @@ function ns.ApplyWindow(key)
     if key == "clog" and ns.RestyleCombatLog then ns.RestyleCombatLog() end
 end
 
+local function HasSaved()
+    local r = KutzUIDB and KutzUIDB.winRect
+    return r ~= nil and (r.chat ~= nil or r.clog ~= nil)
+end
+
+local function WindowsTick()
+    if not HasSaved() then
+        if ns.Ticker then ns.Ticker.Remove("windows") end
+        return
+    end
+    pcall(ns.ApplyWindow, "chat")
+    pcall(ns.ApplyWindow, "clog")
+end
+
+local function SyncTicker()
+    if not ns.Ticker then return end
+    if HasSaved() then
+        ns.Ticker.Add("windows", 0.5, WindowsTick)
+    else
+        ns.Ticker.Remove("windows")
+    end
+end
+
 -- field = "x" | "y" | "w" | "h"
 function ns.SetWindowField(key, field, value)
     if not FIELDS[field] or not FRAMES[key] or not KutzUIDB then return end
@@ -75,23 +98,28 @@ function ns.SetWindowField(key, field, value)
     value = math.min(value, (field == "x" or field == "w") and sw or sh)
     rect[field] = value
     ns.ApplyWindow(key)
+    SyncTicker()
 end
 
 function ns.WindowIsHeld(key) return Saved(key) ~= nil end
 
 function ns.ReleaseWindow(key)
     if KutzUIDB and KutzUIDB.winRect then KutzUIDB.winRect[key] = nil end
+    SyncTicker()
 end
 
-local acc = 0
-local poller = CreateFrame("Frame")
-poller:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.5 then return end
-    acc = 0
-    if not (KutzUIDB and KutzUIDB.winRect) then return end
-    pcall(ns.ApplyWindow, "chat")
-    pcall(ns.ApplyWindow, "clog")
-end)
+local ev = CreateFrame("Frame")
+if ev.RegisterEvent then
+    ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+    ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+    ev:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
+    ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    ev:RegisterEvent("UI_SCALE_CHANGED")
+    ev:SetScript("OnEvent", function()
+        SyncTicker()
+        if HasSaved() and ns.Ticker then ns.Ticker.Wake("windows") end
+    end)
+end
+SyncTicker()
 
 end)

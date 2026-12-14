@@ -23,11 +23,16 @@ function ns.MapCoordsOn()
     return v
 end
 
-function ns.SetMapCoords(on)
-    if KutzUIDB then KutzUIDB.mmMapCoords = on and true or false end
-end
-
 local frame
+local Sync
+
+function ns.SetMapCoords(on)
+    if KutzUIDB then
+        if on == nil then KutzUIDB.mmMapCoords = nil
+        else KutzUIDB.mmMapCoords = on and true or false end
+    end
+    if Sync then Sync() end
+end
 
 local function Num(v)
     if type(v) == "number" and not issecret(v) then return v end
@@ -62,7 +67,8 @@ local function Format(px, py, cx, cy)
 end
 ns.MapCoordsFormat = Format
 
-local sinceUpdate, lastText = 0, nil
+local sinceUpdate = 0
+local lastPxi, lastPyi, lastCxi, lastCyi
 local function Update(self, elapsed)
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < 0.05 then return end
@@ -71,10 +77,20 @@ local function Update(self, elapsed)
     if not map then return end
     local px, py = PlayerXY(map)
     local cx, cy = CursorXY(map)
-    local text = Format(px, py, cx, cy)
-    if text ~= lastText then
-        lastText = text
-        self.text:SetText(text)
+    local pxi = px and math.floor(px * 10 + 0.5) or -1
+    local pyi = py and math.floor(py * 10 + 0.5) or -1
+    local cxi = cx and math.floor(cx * 10 + 0.5) or -1
+    local cyi = cy and math.floor(cy * 10 + 0.5) or -1
+    if pxi == lastPxi and pyi == lastPyi and cxi == lastCxi and cyi == lastCyi then return end
+    lastPxi, lastPyi, lastCxi, lastCyi = pxi, pyi, cxi, cyi
+    if px and cx then
+        self.text:SetFormattedText("Player %.1f, %.1f      Cursor %.1f, %.1f", px, py, cx, cy)
+    elseif px then
+        self.text:SetFormattedText("Player %.1f, %.1f      Cursor --", px, py)
+    elseif cx then
+        self.text:SetFormattedText("Player --      Cursor %.1f, %.1f", cx, cy)
+    else
+        self.text:SetText("Player --      Cursor --")
     end
 end
 
@@ -98,21 +114,20 @@ local function Build()
     ns.mapCoordsFrame = frame
 end
 
-local acc = 0
 local ev = CreateFrame("Frame")
-ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.5 then return end
-    acc = 0
-    local ok, err = pcall(function()
-        Build()
-        if frame then frame:SetShown(ns.MapCoordsOn()) end
-    end)
-    if not ok and not ns.mapCoordsErrored then
-        ns.mapCoordsErrored = true
-        ns.Print("map coordinates error (please report): " .. tostring(err))
+Sync = function()
+    Build()
+    if frame then
+        frame:SetShown(ns.MapCoordsOn())
+        ev:UnregisterEvent("ADDON_LOADED")
     end
-end)
+end
+ns.SyncMapCoords = Sync
+
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("ADDON_LOADED")
+ev:SetScript("OnEvent", function() pcall(Sync) end)
+pcall(Sync)
 
 end)

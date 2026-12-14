@@ -114,7 +114,7 @@ local function Hush(cl)
     end
     -- the faint rounded frame that holds the minimize button, at the log's left end
     local bf = cl.buttonFrame or _G.ChatFrame2ButtonFrame
-    if bf and bf:GetAlpha() ~= 0 then bf:SetAlpha(0) end
+    if type(bf) == "table" and bf:GetAlpha() ~= 0 then bf:SetAlpha(0) end
     local mini = _G.ChatFrame2ButtonFrameMinimizeButton
     if mini then
         if mini:GetAlpha() ~= 0 then mini:SetAlpha(0) end

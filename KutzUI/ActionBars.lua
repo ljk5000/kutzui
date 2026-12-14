@@ -39,9 +39,14 @@ end
 
 local dirty = true
 
+local function MarkDirty()
+    dirty = true
+    ns.Ticker.Wake("actionbars")
+end
+
 function ns.SetABOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
-    dirty = true
+    MarkDirty()
 end
 
 function ns.ResetABSettings()
@@ -50,7 +55,7 @@ function ns.ResetABSettings()
     KutzUIDB.abScale, KutzUIDB.abBarScale = nil, nil
     KutzUIDB.abXpW, KutzUIDB.abXpH, KutzUIDB.abXpX, KutzUIDB.abXpY = nil, nil, nil, nil
     KutzUIDB.abXpBelow, KutzUIDB.abXpGrow = nil, nil
-    dirty = true
+    MarkDirty()
 end
 
 function ns.ABNumber(name)
@@ -61,7 +66,7 @@ end
 function ns.SetABNumber(name, value)
     if not KutzUIDB then return end
     KutzUIDB[name] = (value ~= 0) and value or nil
-    dirty = true
+    MarkDirty()
 end
 
 ---------------------------------------------------------------------------
@@ -97,14 +102,14 @@ end
 
 function ns.SetABScaleAll(pct)
     if KutzUIDB then KutzUIDB.abScale = (pct ~= 100) and pct or nil end
-    dirty = true
+    MarkDirty()
 end
 
 function ns.SetABScaleBar(key, pct)
     if not KutzUIDB then return end
     KutzUIDB.abBarScale = KutzUIDB.abBarScale or {}
     KutzUIDB.abBarScale[key] = (pct ~= ns.ABScaleAll()) and pct or nil
-    dirty = true
+    MarkDirty()
 end
 
 local baseScale, appliedScale = {}, {}     -- frame -> Blizzard's own scale / the scale we last set
@@ -204,6 +209,12 @@ local function PixelSize(frame, width, height)
     if height and frame.SetHeight then frame:SetHeight(height / scale) end
 end
 
+local function PaintSize(target, width, height)
+    if not target then return end
+    if width then PixelSize(target, width, nil) end
+    if height then PixelSize(target, nil, height) end
+end
+
 local function ApplyXpBar()
     local under = ns.ABOption("abXpBelow")
     local grow = ns.ABOption("abXpGrow")
@@ -235,17 +246,12 @@ local function ApplyXpBar()
         width = setW
     end
 
-    local function Paint(target)
-        if not target then return end
-        if width then PixelSize(target, width, nil) end
-        if height then PixelSize(target, nil, height) end
-    end
     if not height and pristineH and bar and bar.GetHeight and bar:GetHeight() ~= pristineH then
         PixelSize(bar, nil, pristineH)
     end
-    Paint(bar)
+    PaintSize(bar, width, height)
     if mgr and mgr ~= bar then
-        Paint(mgr)
+        PaintSize(mgr, width, height)
         if mgr.barContainers and height then
             for _, container in ipairs(mgr.barContainers) do
                 if type(container) == "table" and container.SetHeight then PixelSize(container, width, height) end
@@ -288,6 +294,12 @@ local function SetAlphaIf(frame, alpha)
     if frame and frame.GetAlpha and frame:GetAlpha() ~= alpha then frame:SetAlpha(alpha) end
 end
 
+local function ApplyPageButton(b, clickable)
+    if not b then return end
+    if b.IsMouseEnabled and b:IsMouseEnabled() ~= clickable then b:EnableMouse(clickable) end
+    if b.IsEnabled and b:IsEnabled() ~= clickable then b:SetEnabled(clickable) end
+end
+
 local function ApplyLook()
     local bar = _G.MainActionBar
     if not bar then return end
@@ -296,14 +308,10 @@ local function ApplyLook()
     local pn = bar.ActionBarPageNumber
     if pn then
         SetAlphaIf(pn, hide and 0 or 1)
-        for _, b in ipairs({ pn.UpButton, pn.DownButton }) do
-            if b then
-                -- hidden or locked: nothing to click. (Disabled buttons show Blizzard's greyed-out arrow.)
-                local clickable = not (hide or lock)
-                if b.IsMouseEnabled and b:IsMouseEnabled() ~= clickable then b:EnableMouse(clickable) end
-                if b.IsEnabled and b:IsEnabled() ~= clickable then b:SetEnabled(clickable) end
-            end
-        end
+        -- hidden or locked: nothing to click. (Disabled buttons show Blizzard's greyed-out arrow.)
+        local clickable = not (hide or lock)
+        ApplyPageButton(pn.UpButton, clickable)
+        ApplyPageButton(pn.DownButton, clickable)
     end
     SetAlphaIf(bar.EndCaps, ns.ABOption("abHideEndCaps") and 0 or 1)
 end
@@ -345,6 +353,7 @@ function FindXpBar()
     end
 end
 
+local lastCur, lastMax, lastRested, lastShowRested
 local function UpdateXpText()
     local bar = ns.ABOption("abXpText") and FindXpBar() or nil
     local cur, max
@@ -376,16 +385,20 @@ local function UpdateXpText()
     end
     if blizzText then SetAlphaIf(blizzText, 0); dimmedText = blizzText end
 
-    local text = string.format("%s / %s  (%.1f%%)", Commas(cur), Commas(max), cur / max * 100)
-    if ns.ABOption("abXpRested") and GetXPExhaustion then
-        local rested = GetXPExhaustion()               -- nil when you have no rested XP
-        if type(rested) == "number" and not issecret(rested) and rested > 0 then
+    local showRested = ns.ABOption("abXpRested") and true or false
+    local rested = (showRested and GetXPExhaustion) and GetXPExhaustion() or 0
+    if type(rested) ~= "number" or issecret(rested) or rested <= 0 then rested = 0 end
+
+    if cur ~= lastCur or max ~= lastMax or rested ~= lastRested or showRested ~= lastShowRested then
+        lastCur, lastMax, lastRested, lastShowRested = cur, max, rested, showRested
+        local text = string.format("%s / %s  (%.1f%%)", Commas(cur), Commas(max), cur / max * 100)
+        if rested > 0 then
             text = text .. "  |cff5aa0ff+" .. Commas(rested) .. " rested|r"
         end
-    end
-    if xpFrame.shownText ~= text then
-        xpFrame.shownText = text
-        xpFrame.text:SetText(text)
+        if xpFrame.shownText ~= text then
+            xpFrame.shownText = text
+            xpFrame.text:SetText(text)
+        end
     end
     if not xpFrame:IsShown() then xpFrame:Show() end
 end
@@ -404,13 +417,15 @@ local function ApplyLock()
     ClearOverrideBindings(owner)
     lockedKeys = 0
     if not ns.ABOption("abLockPaging") then return end
-    for _, command in ipairs(COMMANDS) do
-        local k1, k2 = GetBindingKey(command)
-        for _, key in ipairs({ k1 or false, k2 or false }) do
-            if key then
-                SetOverrideBindingClick(owner, true, key, "KutzNoopButton")
-                lockedKeys = lockedKeys + 1
-            end
+    for i = 1, #COMMANDS do
+        local k1, k2 = GetBindingKey(COMMANDS[i])
+        if k1 then
+            SetOverrideBindingClick(owner, true, k1, "KutzNoopButton")
+            lockedKeys = lockedKeys + 1
+        end
+        if k2 then
+            SetOverrideBindingClick(owner, true, k2, "KutzNoopButton")
+            lockedKeys = lockedKeys + 1
         end
     end
 end
@@ -419,16 +434,8 @@ end
 -- Driving it
 ---------------------------------------------------------------------------
 local lockDirty = true
-local acc = 0
-local ev = CreateFrame("Frame")
-ev:RegisterEvent("PLAYER_LOGIN")
-ev:RegisterEvent("UPDATE_BINDINGS")
-ev:RegisterEvent("PLAYER_REGEN_ENABLED")
-ev:SetScript("OnEvent", function() lockDirty = true; dirty = true end)
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.5 then return end
-    acc = 0
+
+local function Tick()
     pcall(ApplyLook)                                   -- cheap: only writes when something differs
     pcall(UpdateXpText)
     if (lockDirty or dirty) and not InCombatLockdown() then
@@ -436,6 +443,29 @@ ev:SetScript("OnUpdate", function(_, elapsed)
         pcall(ApplyLock)
     end
     if not InCombatLockdown() then pcall(ApplyScale); pcall(ApplyXpBar) end
+end
+ns.Ticker.Add("actionbars", 0.5, Tick)
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("UPDATE_BINDINGS")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("PLAYER_XP_UPDATE")
+ev:RegisterEvent("UPDATE_EXHAUSTION")
+ev:RegisterEvent("PLAYER_LEVEL_UP")
+ev:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
+ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
+ev:RegisterEvent("UI_SCALE_CHANGED")
+ev:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_XP_UPDATE" or event == "UPDATE_EXHAUSTION" or event == "PLAYER_LEVEL_UP" then
+        pcall(UpdateXpText)
+        return
+    end
+    if event == "PLAYER_LOGIN" or event == "UPDATE_BINDINGS" or event == "PLAYER_REGEN_ENABLED" then
+        lockDirty = true
+    end
+    dirty = true
+    ns.Ticker.Wake("actionbars")
 end)
 
 ns.RegisterDebug(function()
