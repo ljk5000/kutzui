@@ -175,8 +175,10 @@ function Kit.StyleText(fs, size, flags)
     local style = ns.StyleText
     if style then
         style(fs, size, flags)
-    elseif not fs:SetFont(Kit.FONT or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, flags) then
-        fs:SetFont("Fonts\\FRIZQT__.TTF", size, flags)
+    else
+        -- SetFont returns nothing on this client even when it works, so ask GetFont whether it took
+        fs:SetFont(Kit.FONT or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, flags)
+        if not fs:GetFont() then fs:SetFont("Fonts\\FRIZQT__.TTF", size, flags) end
     end
     if flags == "" then
         fs:SetShadowColor(0, 0, 0, 0.85)
@@ -254,7 +256,8 @@ end
 local function HideTip() GameTooltip:Hide() end
 Kit.ShowTip, Kit.HideTip = ShowTip, HideTip
 
--- Give any frame a tooltip. Kit widgets already call ShowTip from their own enter/leave scripts.
+-- Give one of YOUR frames a tooltip (never a Blizzard frame: hooking those taints them on this client).
+-- Kit widgets already call ShowTip from their own enter/leave scripts.
 function Kit.SetTooltip(widget, text, title)
     widget.kitTip = text or false
     widget.kitTipTitle = title or false

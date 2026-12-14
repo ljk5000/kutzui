@@ -439,7 +439,15 @@ An optional secret-value lint (taintlint) runs only when `TAINTLINT_DIR` points 
 that tool. Without it, the step is skipped.
 
 **Textures.** `python -I tools/make_textures.py KutzUI/Media/Textures` regenerates the cast-bar
-textures and corner masks. They are original.
+textures and corner masks (including the two switch masks KutzKit uses). They are original.
+
+**KutzKit.** `KutzUI/KutzKit.lua` is the shared look: design tokens (surfaces, borders, text and
+accent colours, type scale, 4px spacing), `FormatMoney` / `FormatCompact` / `PrintHelp`, and the
+widgets every window uses (window, card, buttons, switch, edit box, dropdown, scrollbar, tab bar,
+sortable table). It reads nothing from the rest of KutzUI, so another addon can copy the file and
+load it from its own `.toc`; it then uses that addon's `Media\Icons\lucide.tga` and the game's
+standard font. `tools/check_kit.js` (part of `check_all.js`) keeps it standalone and its icon cells
+in step with the atlas.
 
 **Editor diagnostics (optional).** `.luarc.json` sets up [lua-language-server](https://luals.github.io)
 for Lua 5.1 with the WoW API annotations from [Ketho/vscode-wow-api](https://github.com/Ketho/vscode-wow-api).

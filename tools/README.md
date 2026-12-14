@@ -15,7 +15,8 @@ Then:
     node harness.js   ../KutzUI     # loads the addon into a FAKE game, fires login, opens /kutz, clicks every control
     node harness.js   ../KutzUI chat,fonts     # the same with those modules switched off (or "all")
 
-`check_all.js` also runs the crafting countdown, sub-assembly crafting, and chat-window checks, the
+`check_all.js` also runs the shared widget kit check (`check_kit.js`: KutzKit.lua stays standalone and
+its fallback icon cells match `lucide/manifest.json`), the crafting countdown, sub-assembly crafting, and chat-window checks, the
 profile upgrade fixture (`fixtures/kutzui-0.43.0-profile.txt`), the fake game without the Monitor
 addon, and the fake game once per module switched off. Module keys come from `ns.MODULES` in
 `KutzUI/Core.lua`, so a new module is covered on its own. GitHub Actions runs this on every push

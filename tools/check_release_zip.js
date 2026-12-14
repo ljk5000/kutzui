@@ -74,6 +74,13 @@ for (const addon of want) {
     if (!/\.(lua|toc|xml)$/.test(name) && !ALLOWED_EXTRA.test(name)) bad(`unexpected file ${f}`);
   }
 }
+// Media the shared widget kit (KutzKit.lua) needs at run time: the icon atlas and the switch masks.
+const REQUIRED_MEDIA = {
+  kutzui: ["KutzUI/KutzKit.lua", "KutzUI/Media/Icons/lucide.tga", "KutzUI/Media/Icons/Lucide-LICENSE.txt",
+    "KutzUI/Media/Textures/kutz_mask_pill_1.tga", "KutzUI/Media/Textures/kutz_mask_pill_2.tga"],
+  inventory: [],
+};
+for (const f of REQUIRED_MEDIA[unit]) if (!files.includes(f)) bad("missing " + f);
 const vs = [...new Set(Object.values(versions))];
 if (vs.length > 1) bad("the .toc versions differ: " + JSON.stringify(versions));
 if (wantVersion && vs[0] !== wantVersion) bad(`.toc version ${vs[0]} does not match the tag's ${wantVersion}`);
