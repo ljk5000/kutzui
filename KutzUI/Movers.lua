@@ -45,6 +45,8 @@ local function ApplyBag(frame)
     frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", p.x, p.y)
 end
 
+local UpdateBagWatch
+
 local function SetupBag(frame)
     if frame.kutzSetup then return end
     frame.kutzSetup = true
@@ -53,10 +55,12 @@ local function SetupBag(frame)
     frame:SetClampedToScreen(true)
 
     local function start()
+        if InCombatLockdown() then return end
         frame.kutzDragging = true
         frame:StartMoving()
     end
     local function stop()
+        if not frame.kutzDragging then return end
         frame:StopMovingOrSizing()
         frame.kutzDragging = false
         local x, y = frame:GetLeft(), frame:GetBottom()
@@ -64,11 +68,14 @@ local function SetupBag(frame)
             DB.bags[frame:GetName()] = { x = x, y = y }
             ApplyBag(frame)
         end
+        if UpdateBagWatch then UpdateBagWatch() end
     end
 
     frame:RegisterForDrag("LeftButton")
     frame:HookScript("OnDragStart", start)
     frame:HookScript("OnDragStop", stop)
+    frame:HookScript("OnShow", function() if UpdateBagWatch then UpdateBagWatch() end end)
+    frame:HookScript("OnHide", function() if UpdateBagWatch then UpdateBagWatch() end end)
 
     -- the title strip often swallows the mouse, so let it start the drag too
     local tc = frame.TitleContainer
@@ -81,26 +88,57 @@ local function SetupBag(frame)
 end
 
 -- Blizzard anchors a bag when it opens (and again on some layout changes).
--- Instead of hooking Blizzard's anchoring code, check every frame that a shown
--- bag is where you left it, and put it back if not. Runs before the frame is
--- drawn, so you don't see it jump.
+-- Instead of hooking Blizzard's anchoring code, check every frame ONLY while a bag with a
+-- saved position is actually open, and put it back if Blizzard moved it.
 local bagWatch = CreateFrame("Frame")
-bagWatch:SetScript("OnUpdate", function()
+bagWatch:Hide()
+
+local function BagWatchTick()
     if not DB then return end
-    for _, name in ipairs(BAG_FRAMES) do
-        local f = _G[name]
+    local anyOpen = false
+    for i = 1, #BAG_FRAMES do
+        local name = BAG_FRAMES[i]
         local p = DB.bags[name]
-        if f and p and f.kutzSetup and not f.kutzDragging and f:IsShown() and not AtSavedPosition(f, p) then
-            ApplyBag(f)
+        if p then
+            local f = _G[name]
+            if f and f.kutzSetup and f:IsShown() then
+                anyOpen = true
+                if not f.kutzDragging and not AtSavedPosition(f, p) then
+                    ApplyBag(f)
+                end
+            end
         end
     end
-end)
+    if not anyOpen then
+        bagWatch:SetScript("OnUpdate", nil)
+        bagWatch:Hide()
+    end
+end
+
+UpdateBagWatch = function()
+    if DB and DB.bags then
+        for i = 1, #BAG_FRAMES do
+            local name = BAG_FRAMES[i]
+            if DB.bags[name] then
+                local f = _G[name]
+                if f and f.kutzSetup and f:IsShown() then
+                    bagWatch:SetScript("OnUpdate", BagWatchTick)
+                    bagWatch:Show()
+                    return
+                end
+            end
+        end
+    end
+    bagWatch:SetScript("OnUpdate", nil)
+    bagWatch:Hide()
+end
 
 local function SetupBags()
-    for _, name in ipairs(BAG_FRAMES) do
-        local f = _G[name]
+    for i = 1, #BAG_FRAMES do
+        local f = _G[BAG_FRAMES[i]]
         if f then SetupBag(f) end
     end
+    UpdateBagWatch()
 end
 
 ---------------------------------------------------------------------------
@@ -156,6 +194,16 @@ local function LocationPos(i)
     return DefaultLocation(i)
 end
 
+-- pre-cached 4 corner anchor strings (zero per-frame concatenation)
+local function CornerPoint(top, left)
+    if top then return left and "TOPLEFT" or "TOPRIGHT" end
+    return left and "BOTTOMLEFT" or "BOTTOMRIGHT"
+end
+
+local LOC_INDEX = { loc1 = 1, loc2 = 2, loc3 = 3 }
+local SyncTipWatch
+local lastOwner, lastWhere = nil, "default"
+
 -- corner of the tooltip + where on screen it goes: the tooltip's corner is attached to the matching
 -- corner of the box, so it grows toward the middle of the screen
 function ns.TTAnchorFor(i)
@@ -163,7 +211,7 @@ function ns.TTAnchorFor(i)
     local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
     local onLeft = (px + MOVER_W / 2) < sw / 2
     local onTop  = (py + MOVER_H / 2) > sh / 2
-    local point = (onTop and "TOP" or "BOTTOM") .. (onLeft and "LEFT" or "RIGHT")
+    local point = CornerPoint(onTop, onLeft)
     local x = onLeft and px or (px + MOVER_W)
     local y = onTop  and (py + MOVER_H) or py
     return point, x, y
@@ -178,6 +226,8 @@ function ns.SetTTWhere(scenario, where)
     if not DB then return end
     DB.ttWhere = DB.ttWhere or {}
     DB.ttWhere[scenario] = (where ~= "default") and where or nil
+    lastOwner = nil
+    if SyncTipWatch then SyncTipWatch() end
 end
 
 local function OwnerUsable(owner)
@@ -204,24 +254,33 @@ local function EnforceAt(tt, point, x, y)
 end
 
 -- next to the cursor, on the side with room
+local lastRawX, lastRawY, lastCursorPoint, lastCursorX, lastCursorY
 local function FollowCursor(tt)
-    local cx, cy = GetCursorPosition()
-    if not cx or not cy then return end
-    local us = UIParent:GetEffectiveScale() or 1
-    cx, cy = cx / us, cy / us
-    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
-    local right, top = cx > sw * 0.6, cy > sh * 0.6
-    local point = (top and "TOP" or "BOTTOM") .. (right and "RIGHT" or "LEFT")
-    EnforceAt(tt, point, cx + (right and -18 or 18), cy + (top and -18 or 18))
+    local rawX, rawY = GetCursorPosition()
+    if not rawX or not rawY then return end
+    if rawX ~= lastRawX or rawY ~= lastRawY or not lastCursorPoint then
+        lastRawX, lastRawY = rawX, rawY
+        local us = UIParent:GetEffectiveScale() or 1
+        local cx, cy = rawX / us, rawY / us
+        local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+        local right, top = cx > sw * 0.6, cy > sh * 0.6
+        lastCursorPoint = CornerPoint(top, not right)
+        lastCursorX = cx + (right and -18 or 18)
+        lastCursorY = cy + (top and -18 or 18)
+    end
+    EnforceAt(tt, lastCursorPoint, lastCursorX, lastCursorY)
 end
 
 local function ApplyWhere(tt, where)
     if where == "cursor" then
         FollowCursor(tt)
-    elseif where == "loc1" or where == "loc2" or where == "loc3" then
-        local point, x, y = ns.TTAnchorFor(tonumber(where:sub(4)))
-        EnforceAt(tt, point, x, y)
-    end                                         -- "default": Blizzard's spot, left alone
+    else
+        local idx = LOC_INDEX[where]
+        if idx then
+            local point, x, y = ns.TTAnchorFor(idx)
+            EnforceAt(tt, point, x, y)
+        end                                     -- "default": Blizzard's spot, left alone
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -280,14 +339,31 @@ local function WorldUnitKind(unit)
     return "npc"
 end
 
+local classifyCache = setmetatable({}, { __mode = "k" })   -- static owner frame -> scenario
+
 -- owner = the frame the tooltip is attached to (UIParent for the world's default tooltips)
 function ns.TTClassify(owner)
     if type(owner) ~= "table" then return "other" end
+    if owner == UIParent then                   -- the world: a default-anchored tooltip
+        return WorldUnitKind("mouseover") or "object"
+    end
+    local cached = classifyCache[owner]
+    if cached then return cached end
+
     local name = NameOf(owner)
 
-    if type(owner.auraInstanceID) == "number" or NameMatches(name, AURA_NAMES) then return "aura" end
-    if NameMatches(name, ACTION_NAMES) or (owner.action ~= nil and type(owner.action) == "number") then return "actionbar" end
-    if NameMatches(name, ITEM_NAMES) or type(owner.GetBagID) == "function" or type(owner.GetSlotAndBagID) == "function" then return "item" end
+    if type(owner.auraInstanceID) == "number" or NameMatches(name, AURA_NAMES) then
+        classifyCache[owner] = "aura"
+        return "aura"
+    end
+    if NameMatches(name, ACTION_NAMES) or (owner.action ~= nil and type(owner.action) == "number") then
+        classifyCache[owner] = "actionbar"
+        return "actionbar"
+    end
+    if NameMatches(name, ITEM_NAMES) or type(owner.GetBagID) == "function" or type(owner.GetSlotAndBagID) == "function" then
+        classifyCache[owner] = "item"
+        return "item"
+    end
 
     -- unit frames: the frame itself, or a frame a few levels up (a name text, a portrait ...)
     local frame, depth = owner, 0
@@ -295,19 +371,26 @@ function ns.TTClassify(owner)
         local u = UnitOf(frame)
         if u then
             local kind = FrameUnitKind(u)
-            if kind then return kind end
+            if kind then
+                classifyCache[owner] = kind
+                return kind
+            end
             if u:find("^nameplate") then return WorldUnitKind(u) or "other" end
         end
         local fname = NameOf(frame)
-        if fname and (fname:find("^PartyMemberFrame") or fname:find("^CompactPartyFrame")) then return "party" end
-        if fname and fname:find("^CompactRaidFrame") then return "raid" end
+        if fname and (fname:find("^PartyMemberFrame") or fname:find("^CompactPartyFrame")) then
+            classifyCache[owner] = "party"
+            return "party"
+        end
+        if fname and fname:find("^CompactRaidFrame") then
+            classifyCache[owner] = "raid"
+            return "raid"
+        end
         frame = ParentOf(frame)
         depth = depth + 1
     end
 
-    if owner == UIParent then                   -- the world: a default-anchored tooltip
-        return WorldUnitKind("mouseover") or "object"
-    end
+    classifyCache[owner] = "other"
     return "other"
 end
 
@@ -384,7 +467,9 @@ ns.ToggleTooltipMover = ToggleMover
 function ns.ResetTooltip()
     DB.ttLoc, DB.ttWhere = nil, nil
     DB.tooltip, DB.tooltipCursor = nil, nil
+    lastOwner = nil
     for i = 1, LOCATIONS do if mover[i] then PositionMover(i) end end
+    if SyncTipWatch then SyncTipWatch() end
     ns.Print("Tooltips back to Blizzard's default spot; the three locations are back where they started.")
 end
 
@@ -398,13 +483,12 @@ function ns.TTMigrate()
         DB.ttWhere = { player = where, npc = where, object = where, other = where }
     end
     DB.tooltip, DB.tooltipCursor = nil, nil
+    if SyncTipWatch then SyncTipWatch() end
 end
 
 ---------------------------------------------------------------------------
 -- Keeping tooltips where they belong
 ---------------------------------------------------------------------------
-local lastOwner, lastWhere = nil, "default"
-
 -- Blizzard calls this whenever it builds a default-anchored tooltip (units, objects in the world).
 if GameTooltip_SetDefaultAnchor then
     hooksecurefunc("GameTooltip_SetDefaultAnchor", function(tt, parent)
@@ -415,22 +499,40 @@ if GameTooltip_SetDefaultAnchor then
     end)
 end
 
--- Every frame while a tooltip is shown: classify it (when its owner changes, and again every 0.1 s
--- for the world, where the mouse-over unit can change under the same owner) and keep it in place.
+-- Every frame while a tooltip is shown and at least one placement rule is configured:
+-- classify it (when its owner changes, and again every 0.1 s for the world) and keep it in place.
 local tipWatch = CreateFrame("Frame")
-tipWatch:SetScript("OnUpdate", function(_, elapsed)
-    if not DB then return end
+tipWatch:Hide()
+
+local function TipWatchTick(_, elapsed)
+    if not DB or not DB.ttWhere or next(DB.ttWhere) == nil then
+        lastOwner, idle = nil, 0
+        tipWatch:SetScript("OnUpdate", nil)
+        tipWatch:Hide()
+        return
+    end
     local tt = GameTooltip
     if tt:IsForbidden() or not tt:IsShown() then lastOwner = nil; idle = 0; return end
     local ok, owner = pcall(tt.GetOwner, tt)
     if not ok or not OwnerUsable(owner) then return end
     idle = idle + elapsed
-    if owner ~= lastOwner or idle > 0.1 then
+    if owner ~= lastOwner or (owner == UIParent and idle > 0.1) then
         lastOwner, idle = owner, 0
         lastWhere = ns.TTWhere(ns.TTClassify(owner))
     end
     if lastWhere ~= "default" then ApplyWhere(tt, lastWhere) end
-end)
+end
+
+SyncTipWatch = function()
+    if DB and DB.ttWhere and next(DB.ttWhere) ~= nil then
+        tipWatch:SetScript("OnUpdate", TipWatchTick)
+        tipWatch:Show()
+    else
+        lastOwner, idle = nil, 0
+        tipWatch:SetScript("OnUpdate", nil)
+        tipWatch:Hide()
+    end
+end
 
 ---------------------------------------------------------------------------
 -- Setup + slash commands (called from CombatLog.lua's /kutz handler)
@@ -439,12 +541,19 @@ KutzUIDB = KutzUIDB or {}
 KutzUIDB.bags = KutzUIDB.bags or {}
 DB = KutzUIDB       -- the module only starts once the saved settings have loaded
 ns.TTMigrate()
+SyncTipWatch()
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function(self)
-    SetupBags()
-    self:UnregisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
+ev:RegisterEvent("UI_SCALE_CHANGED")
+ev:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_LOGIN" then
+        SetupBags()
+        self:UnregisterEvent("PLAYER_LOGIN")
+    else
+        lastCursorPoint = nil
+    end
 end)
 
 ns.RegisterSlash("move", function(arg)
@@ -452,6 +561,7 @@ ns.RegisterSlash("move", function(arg)
 end)
 ns.ResetBags = function()
     wipe(DB.bags)
+    UpdateBagWatch()
     ns.Print("Bag position reset. Close and reopen your bag (or /reload) to see it.")
 end
 ns.RegisterSlash("bags", function(arg)

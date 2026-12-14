@@ -43,13 +43,19 @@ function ns.TTOption(name)
     return v
 end
 
+local SyncFader
+
 function ns.SetTTOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
+    ns.Ticker.Wake("tt_tweaks")
+    if SyncFader then SyncFader() end
 end
 
 function ns.ResetTTSettings()
     if not KutzUIDB then return end
     for name in pairs(DEFAULTS) do KutzUIDB[name] = nil end
+    ns.Ticker.Wake("tt_tweaks")
+    if SyncFader then SyncFader() end
 end
 
 ---------------------------------------------------------------------------
@@ -339,37 +345,50 @@ end
 ---------------------------------------------------------------------------
 local fadeStart
 local fader = CreateFrame("Frame")
-fader:SetScript("OnUpdate", function()
+fader:Hide()
+
+local function StopFader()
+    fadeStart = nil
+    fader:SetScript("OnUpdate", nil)
+    fader:Hide()
+end
+
+local function FadeStep()
     local tt = _G.GameTooltip
-    if not tt or tt:IsForbidden() or not tt:IsShown() then fadeStart = nil; return end
+    if not tt or tt:IsForbidden() or not tt:IsShown() then StopFader(); return end
     local ms = ns.TTOption("ttFadeMs")
-    if ms >= ns.TT_FADE_MAX then fadeStart = nil; return end
+    if ms >= ns.TT_FADE_MAX then StopFader(); return end
     local alpha = tt:GetAlpha()
-    if alpha >= 0.999 then fadeStart = nil; return end          -- not fading
+    if type(alpha) ~= "number" or issecret(alpha) or alpha >= 0.999 then fadeStart = nil; return end   -- not fading
     local now = GetTime()
     fadeStart = fadeStart or now
     local t = (ms > 0) and ((now - fadeStart) / (ms / 1000)) or 1
     if t >= 1 then
         tt:Hide()
         tt:SetAlpha(1)                                           -- ready for the next tooltip
-        fadeStart = nil
+        StopFader()
     else
         tt:SetAlpha(math.min(alpha, 1 - t))
     end
-end)
+end
 
-local acc = 0
-local ev = CreateFrame("Frame")
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.25 then return end
-    acc = 0
-    local ok, err = pcall(Tick)
-    if not ok and not ns.tooltipErrored then
-        ns.tooltipErrored = true
-        ns.Print("tooltip tweak error (please report): " .. tostring(err))
+SyncFader = function()
+    local tt = _G.GameTooltip
+    if tt and not tt:IsForbidden() and tt:IsShown() and ns.TTOption("ttFadeMs") < ns.TT_FADE_MAX then
+        fader:SetScript("OnUpdate", FadeStep)
+        fader:Show()
+    else
+        StopFader()
     end
-end)
+end
+
+if _G.GameTooltip and _G.GameTooltip.HookScript then
+    _G.GameTooltip:HookScript("OnShow", SyncFader)
+    _G.GameTooltip:HookScript("OnHide", StopFader)
+end
+SyncFader()
+
+ns.Ticker.Add("tt_tweaks", 0.25, Tick)
 
 ns.RegisterDebug(function()
     local tip = _G.GameTooltip

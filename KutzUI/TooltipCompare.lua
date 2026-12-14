@@ -55,7 +55,7 @@ end
 local function Place(bar, tooltip)
     -- under the tooltip; above it instead when the tooltip is so low the bar would run off the screen
     local bottom = tooltip:GetBottom()
-    local above = bottom ~= nil and bottom < (BAR_HEIGHT + 4)
+    local above = type(bottom) == "number" and not issecret(bottom) and bottom < (BAR_HEIGHT + 4)
     if bar.above == above then return end
     bar.above = above
     bar:ClearAllPoints()
@@ -137,49 +137,39 @@ local function Refresh(g)
     local main = _G[g.main]
     if not Usable(main) then return end
 
-    local shops = {}
-    for _, name in ipairs(g.shop) do
-        local s = _G[name]
-        if Usable(s) and s:IsShown() then shops[#shops + 1] = s end
-    end
+    local s1 = _G[g.shop[1]]
+    local s2 = _G[g.shop[2]]
+    local s1Up = Usable(s1) and s1:IsShown()
+    local s2Up = Usable(s2) and s2:IsShown()
 
-    if main:IsShown() and #shops > 0 then
+    if main:IsShown() and (s1Up or s2Up) then
         Style(main, NOT_EQUIPPED)                     -- you are hovering this one ...
-        for _, s in ipairs(shops) do Style(s, EQUIPPED) end   -- ... and these are what you are wearing
+        if s1Up then Style(s1, EQUIPPED) elseif styled[s1] and Usable(s1) then Unstyle(s1, false) end
+        if s2Up then Style(s2, EQUIPPED) elseif styled[s2] and Usable(s2) then Unstyle(s2, false) end
     else
         if styled[main] then Unstyle(main, true) end
-        for _, name in ipairs(g.shop) do
-            local s = _G[name]
-            if styled[s] and Usable(s) then Unstyle(s, false) end
-        end
+        if styled[s1] and Usable(s1) then Unstyle(s1, false) end
+        if styled[s2] and Usable(s2) then Unstyle(s2, false) end
     end
 end
 
-local acc = 0
-local driver = CreateFrame("Frame")
-driver:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.05 then return end
-    acc = 0
+local function CompareTick()
     if not ns.TTOption("ttCompare") then
         if next(styled) ~= nil then pcall(UnstyleAll) end
         return
     end
     -- nothing to do (and nothing to pay) while no tooltip is up
     local anyUp = false
-    for _, g in ipairs(GROUPS) do
-        local main = _G[g.main]
-        if main and (main:IsShown() or styled[main]) then anyUp = true break end
+    for i = 1, #GROUPS do
+        local main = _G[GROUPS[i].main]
+        if main and (main:IsShown() or styled[main]) then anyUp = true; break end
     end
     if not anyUp then return end
-    for _, g in ipairs(GROUPS) do
-        local ok, err = pcall(Refresh, g)
-        if not ok and not ns.ttCompareErrored then
-            ns.ttCompareErrored = true
-            ns.Print("comparison labels error (please report): " .. tostring(err))
-        end
+    for i = 1, #GROUPS do
+        Refresh(GROUPS[i])
     end
-end)
+end
+ns.Ticker.Add("tt_compare", 0.05, CompareTick)
 
 -- Also right when Blizzard (re)builds an item tooltip, so the colours do not flash back for a moment
 -- (TooltipExtras puts the quality border on the hovered tooltip at this point).

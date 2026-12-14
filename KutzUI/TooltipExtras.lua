@@ -48,10 +48,13 @@ local function SetBorder(tooltip, r, g, b)
     if slice and slice.SetBorderColor then slice:SetBorderColor(r, g, b, 1) end
 end
 
+local ClearClosedBorders
+
 local function ClearBorder(tooltip)
     if tinted[tooltip] then
         tinted[tooltip] = nil
         SetBorder(tooltip, 1, 1, 1)
+        if next(tinted) == nil then ns.Ticker.Remove("tt_extras") end
     end
 end
 
@@ -65,6 +68,7 @@ local function TintForItem(tooltip, itemId)
     if r then
         SetBorder(tooltip, r, g, b)
         tinted[tooltip] = true
+        ns.Ticker.Add("tt_extras", 0.25, ClearClosedBorders)
     end
 end
 
@@ -167,17 +171,18 @@ if _G.TooltipDataProcessor and _G.TooltipDataProcessor.AddTooltipPostCall and _G
     Register("Unit", OnUnit)
 end
 
--- put the border back once the tooltip has closed (a slow check; it does nothing unless we tinted)
-local acc = 0
-local ev = CreateFrame("Frame")
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.25 then return end
-    acc = 0
-    if next(tinted) == nil then return end
+-- put the border back once the tooltip has closed (paused whenever nothing is tinted)
+ClearClosedBorders = function()
+    if next(tinted) == nil then
+        ns.Ticker.Remove("tt_extras")
+        return
+    end
     for tooltip in pairs(tinted) do
         if not tooltip:IsShown() or not ns.TTOption("ttRarity") then pcall(ClearBorder, tooltip) end
     end
-end)
+    if next(tinted) == nil then
+        ns.Ticker.Remove("tt_extras")
+    end
+end
 
 end)
