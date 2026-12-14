@@ -259,36 +259,100 @@ local function MakeButton(cf)
     return b
 end
 
+local CHAT_NAMES = {}
+local chatFrames = {}
+for i = 1, NUM do CHAT_NAMES[i] = "ChatFrame" .. i end
+
+local function GetChat(i)
+    local cf = chatFrames[i]
+    if cf then return cf end
+    cf = _G[CHAT_NAMES[i]]
+    if cf then chatFrames[i] = cf end
+    return cf
+end
+
 local applied = {}                                    -- chat window -> history length we set
-local acc = 0
-local ev = CreateFrame("Frame")
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.1 then return end
-    acc = 0
-    local enabled = ns.ChatCopyButtonEnabled()
-    local want = KutzUIDB and KutzUIDB.chatHistoryLines
+
+local function ApplyHistory()
+    local raw = KutzUIDB and KutzUIDB.chatHistoryLines
+    local want = raw or 128
     for i = 1, NUM do
-        local cf = _G["ChatFrame" .. i]
-        if cf and i ~= 2 then                          -- ChatFrame2 is the combat log
-            if enabled and cf:IsShown() then
-                local b = buttons[cf]
-                if not b then b = MakeButton(cf); buttons[cf] = b end
-                local over = cf:IsMouseOver() or b:IsMouseOver()
-                if over ~= b.shown then
-                    b.shown = over
-                    b:SetAlpha(over and 0.9 or 0)
-                    b:EnableMouse(over)
-                end
-            elseif buttons[cf] and buttons[cf].shown then
-                buttons[cf].shown = false
-                buttons[cf]:SetAlpha(0)
-                buttons[cf]:EnableMouse(false)
-            end
-            if want and applied[cf] ~= want and cf.SetMaxLines then
-                if pcall(cf.SetMaxLines, cf, want) then applied[cf] = want end
+        if i ~= 2 then
+            local cf = GetChat(i)
+            if cf and cf.SetMaxLines and (raw ~= nil or applied[cf] ~= nil) and applied[cf] ~= want then
+                if pcall(cf.SetMaxLines, cf, want) then applied[cf] = raw and want or nil end
             end
         end
+    end
+end
+
+local CopyTick
+local function SyncCopyTicker()
+    if ns.ChatCopyButtonEnabled() then
+        if not ns.Ticker.Has("chat_copy") then
+            ns.Ticker.Add("chat_copy", 0.15, CopyTick)
+        end
+    else
+        ns.Ticker.Remove("chat_copy")
+        for _, b in pairs(buttons) do
+            if b.shown then
+                b.shown = false
+                b:SetAlpha(0)
+                b:EnableMouse(false)
+            end
+        end
+    end
+end
+
+CopyTick = function()
+    ApplyHistory()
+    if not ns.ChatCopyButtonEnabled() then
+        SyncCopyTicker()
+        return
+    end
+    for i = 1, NUM do
+        if i ~= 2 then                          -- ChatFrame2 is the combat log
+            local cf = GetChat(i)
+            if cf then
+                if cf:IsShown() then
+                    local b = buttons[cf]
+                    if not b then b = MakeButton(cf); buttons[cf] = b end
+                    local over = cf:IsMouseOver() or b:IsMouseOver()
+                    if over ~= b.shown then
+                        b.shown = over
+                        b:SetAlpha(over and 0.9 or 0)
+                        b:EnableMouse(over)
+                    end
+                elseif buttons[cf] and buttons[cf].shown then
+                    buttons[cf].shown = false
+                    buttons[cf]:SetAlpha(0)
+                    buttons[cf]:EnableMouse(false)
+                end
+            end
+        end
+    end
+end
+
+function ns.SyncChatCopy()
+    ApplyHistory()
+    SyncCopyTicker()
+end
+
+function ns.RefreshChatCopy()
+    ApplyHistory()
+    SyncCopyTicker()
+    if ns.ChatCopyButtonEnabled() then ns.Ticker.Wake("chat_copy") end
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("UPDATE_CHAT_WINDOWS")
+ev:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+        ApplyHistory()
+        SyncCopyTicker()
+    else
+        ApplyHistory()
     end
 end)
 

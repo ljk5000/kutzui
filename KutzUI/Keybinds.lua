@@ -37,6 +37,17 @@ local PREFIXES = {
     { "ExtraActionButton", 1 },
 }
 
+-- Pre-compute button and hotkey global names once (0 string concats during scans).
+local BUTTON_NAMES = {}
+local HOTKEY_NAMES = {}
+for _, p in ipairs(PREFIXES) do
+    for i = 1, p[2] do
+        local name = p[1] .. i
+        BUTTON_NAMES[#BUTTON_NAMES + 1] = name
+        HOTKEY_NAMES[#HOTKEY_NAMES + 1] = name .. "HotKey"
+    end
+end
+
 -- built from the client's own localized strings, so it works in any language
 local replacements
 local function BuildReplacements()
@@ -66,56 +77,78 @@ local function Shorten(text)
 end
 ns.ShortenKeyText = Shorten
 
-local labels = {}      -- list of { fs = FontString }
+local labels = {}      -- list of { fs = FontString, orig =, done = }
 local seen = {}        -- fs -> true
 local scans = 0
 
 local function Scan()
-    for _, p in ipairs(PREFIXES) do
-        for i = 1, p[2] do
-            local name = p[1] .. i
-            local b = _G[name]
-            local fs = b and (b.HotKey or _G[name .. "HotKey"])
-            if fs and not seen[fs] and fs.GetText then
-                seen[fs] = true
-                labels[#labels + 1] = { fs = fs }
+    local added = false
+    for i = 1, #BUTTON_NAMES do
+        local b = _G[BUTTON_NAMES[i]]
+        local fs = b and (b.HotKey or _G[HOTKEY_NAMES[i]])
+        if fs and not seen[fs] and fs.GetText then
+            seen[fs] = true
+            labels[#labels + 1] = { fs = fs }
+            added = true
+        end
+    end
+    return added
+end
+
+local function ApplyAll()
+    local short = not (KutzUIDB and KutzUIDB.shortKeys == false)
+    for i = 1, #labels do
+        local rec = labels[i]
+        local fs = rec.fs
+        ns.ForceFont(fs, rec)                       -- chosen font on Blizzard's label
+        if short then
+            local text = fs:GetText()
+            if type(text) == "string" and text ~= "" and not issecret(text) and text ~= rec.done then
+                rec.orig = text
+                local new = Shorten(text)
+                if new ~= text then fs:SetText(new) end
+                rec.done = new                        -- unchanged text is not looked at again
             end
+        elseif rec.done then
+            local text = fs:GetText()
+            if type(text) == "string" and not issecret(text) and text == rec.done and rec.orig and rec.orig ~= rec.done then
+                fs:SetText(rec.orig)
+            end
+            rec.done = nil
         end
     end
 end
+ns.RefreshKeybinds = ApplyAll
 
-local acc = 0
+local function StartupScan()
+    scans = scans + 1
+    if Scan() or scans == 1 then ApplyAll() end
+    if scans >= 6 then
+        ns.Ticker.Remove("keybinds_scan")
+    end
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function(self)
-    self:UnregisterEvent("PLAYER_LOGIN")
-    self:SetScript("OnUpdate", function(_, elapsed)
-        acc = acc + elapsed
-        if acc < 0.2 then return end
-        acc = 0
-
-        -- bars can finish loading a little after login: look again for a while
-        if scans < 40 then
-            scans = scans + 1
-            Scan()
-        end
-
-        local short = not (KutzUIDB and KutzUIDB.shortKeys == false)
-        for i = 1, #labels do
-            local rec = labels[i]
-            local fs = rec.fs
-            ns.ForceFont(fs, rec)                       -- chosen font on Blizzard's label
-            if short then
-                local text = fs:GetText()
-                if type(text) == "string" and text ~= "" and not issecret(text) and text ~= rec.done then
-                    local new = Shorten(text)
-                    if new ~= text then fs:SetText(new) end
-                    rec.done = new                        -- unchanged text is not looked at again
-                end
-            end
-        end
-    end)
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("UPDATE_BINDINGS")
+ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
+ev:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
+ev:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
+ev:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_LOGIN" then
+        self:UnregisterEvent("PLAYER_LOGIN")
+        Scan()
+        ApplyAll()
+        scans = 0
+        ns.Ticker.Add("keybinds_scan", 0.5, StartupScan)
+    else
+        if event == "PLAYER_ENTERING_WORLD" then Scan() end
+        ApplyAll()
+    end
 end)
+
+ns.OnFontChanged(ApplyAll)
 
 function ns.DebugKeybinds()
     local sample

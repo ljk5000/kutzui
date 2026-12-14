@@ -27,9 +27,40 @@ local ADDON_NAME, ns = ...
 ns.Module("chat", function()
 
 ---------------------------------------------------------------------------
--- 1. Fonts
+-- 1. Fonts & cached ChatFrame1..10 / Tab / EditBox references
 ---------------------------------------------------------------------------
 local NUM = _G.NUM_CHAT_WINDOWS or 10
+local CHAT_NAMES, TAB_NAMES, EDIT_NAMES = {}, {}, {}
+local chatFrames, chatTabs, chatEdits = {}, {}, {}
+for i = 1, NUM do
+    local base = "ChatFrame" .. i
+    CHAT_NAMES[i] = base
+    TAB_NAMES[i] = base .. "Tab"
+    EDIT_NAMES[i] = base .. "EditBox"
+end
+
+local function GetChat(i)
+    local cf = chatFrames[i]
+    if cf then return cf end
+    cf = _G[CHAT_NAMES[i]]
+    if cf then chatFrames[i] = cf end
+    return cf
+end
+local function GetTab(i)
+    local tab = chatTabs[i]
+    if tab then return tab end
+    tab = _G[TAB_NAMES[i]]
+    if tab then chatTabs[i] = tab end
+    return tab
+end
+local function GetEdit(i, cf)
+    local eb = (cf and type(cf.editBox) == "table" and cf.editBox) or chatEdits[i]
+    if eb then return eb end
+    eb = _G[EDIT_NAMES[i]]
+    if eb then chatEdits[i] = eb end
+    return eb
+end
+
 local recs = setmetatable({}, { __mode = "k" })    -- object -> { origPath, ... }
 
 local function Rec(o)
@@ -43,23 +74,24 @@ local function Force(o)
 end
 
 local function FontTick()
+    local db = KutzUIDB
+    local isCLFn = _G.IsCombatLog
     for i = 1, NUM do
-        local cf = _G["ChatFrame" .. i]
+        local cf = GetChat(i)
         if cf then
-            local isCombatLog = (_G.IsCombatLog and _G.IsCombatLog(cf)) or i == 2
-            local db = KutzUIDB
+            local isCombatLog = (isCLFn and isCLFn(cf)) or i == 2
             local size = db and (isCombatLog and db.clogFontSize or (not isCombatLog and db.chatFontSize)) or nil
             if size then
                 ns.ForceFont(cf, Rec(cf), 0, false, size)           -- the size you chose on the Chat / Combat log page
             else
                 Force(cf)                                           -- any other chat window: your font, Blizzard's size
             end
-            local eb = _G["ChatFrame" .. i .. "EditBox"]
+            local eb = GetEdit(i, cf)
             if eb then
                 Force(eb)                                           -- the text box you type in
                 Force(eb.header)                                    -- its "Say:" / "Whisper:" prefix
             end
-            local tab = _G["ChatFrame" .. i .. "Tab"]
+            local tab = GetTab(i)
             Force(tab and tab.GetFontString and tab:GetFontString())  -- the tab label
         end
     end
@@ -75,9 +107,10 @@ local look = setmetatable({}, { __mode = "k" })       -- chat frame -> { spacing
 local function LookTick()
     local db = KutzUIDB
     if not db then return end
+    local isCLFn = _G.IsCombatLog
     for i = 1, NUM do
-        local cf = _G["ChatFrame" .. i]
-        local isCombatLog = cf and ((_G.IsCombatLog and _G.IsCombatLog(cf)) or i == 2)
+        local cf = GetChat(i)
+        local isCombatLog = cf and ((isCLFn and isCLFn(cf)) or i == 2)
         if cf and not isCombatLog then
             local st = look[cf]
             if not st then st = {}; look[cf] = st end
@@ -133,9 +166,27 @@ function ns.ChatTweak(name)
     return v
 end
 
+local FadeTick
+local function SyncFader()
+    if ns.ChatTweak("chatFadeTabs") then
+        if not ns.Ticker.Has("chat_fader") then
+            ns.Ticker.Add("chat_fader", 0.15, FadeTick)
+            ns.Ticker.Wake("chat_fader")
+        end
+    else
+        ns.Ticker.Remove("chat_fader")
+        for i = 1, NUM do
+            local tab = GetTab(i)
+            if tab then ns.SetFrameHidden(tab, false, 1) end
+        end
+    end
+end
+
 function ns.ResetChatTweaks()
     if not KutzUIDB then return end
     for name in pairs(TWEAK_DEFAULTS) do KutzUIDB[name] = nil end
+    SyncFader()
+    ns.Ticker.Wake("chat_slow")
 end
 
 local CHAT_BUTTONS = { "ChatFrameMenuButton", "ChatFrameChannelButton", "ChatFrameToggleVoiceDeafenButton",
@@ -143,14 +194,15 @@ local CHAT_BUTTONS = { "ChatFrameMenuButton", "ChatFrameChannelButton", "ChatFra
 
 local function TweakTick()
     local hideButtons, hideBar = ns.ChatTweak("chatHideButtons"), ns.ChatTweak("chatHideScrollbar")
-    for _, name in ipairs(CHAT_BUTTONS) do ns.SetFrameHidden(_G[name], hideButtons) end
+    for i = 1, #CHAT_BUTTONS do ns.SetFrameHidden(_G[CHAT_BUTTONS[i]], hideButtons) end
     for i = 1, NUM do
-        local cf = _G["ChatFrame" .. i]
+        local cf = GetChat(i)
         if cf then
             ns.SetFrameHidden(cf.buttonFrame, hideButtons)          -- the little frame the buttons sit in
             ns.SetFrameHidden(cf.ScrollBar, hideBar)
         end
     end
+    SyncFader()
 end
 
 -- Tabs: shown only while the mouse is over a chat window, its tabs, or you are typing.
@@ -158,38 +210,48 @@ local function MouseOverChat()
     local dock = _G.GeneralDockManager
     if dock and dock.IsMouseOver and dock:IsMouseOver() then return true end
     for i = 1, NUM do
-        local cf = _G["ChatFrame" .. i]
+        local cf = GetChat(i)
         if cf and cf.IsShown and cf:IsShown() then
             if cf:IsMouseOver() then return true end
-            local tab = _G["ChatFrame" .. i .. "Tab"]
+            local tab = GetTab(i)
             if tab and tab.IsMouseOver and tab:IsMouseOver() then return true end
-            local eb = cf.editBox or _G["ChatFrame" .. i .. "EditBox"]
+            local eb = GetEdit(i, cf)
             if type(eb) == "table" and eb.IsShown and eb:IsShown() and eb:HasFocus() then return true end
         end
     end
     return false
 end
 
-local fadeAcc = 0
-local fader = CreateFrame("Frame")
-fader:SetScript("OnUpdate", function(_, elapsed)
-    fadeAcc = fadeAcc + elapsed
-    if fadeAcc < 0.1 then return end
-    fadeAcc = 0
+FadeTick = function()
     local fade = ns.ChatTweak("chatFadeTabs")
-    local ok, over = pcall(MouseOverChat)
-    over = fade and ok and over
-    for i = 1, NUM do
-        local tab = _G["ChatFrame" .. i .. "Tab"]
-        if tab then ns.SetFrameHidden(tab, fade and not over, 1) end
+    if not fade then
+        SyncFader()
+        return
     end
-end)
+    local ok, over = pcall(MouseOverChat)
+    over = ok and over
+    for i = 1, NUM do
+        local tab = GetTab(i)
+        if tab then ns.SetFrameHidden(tab, not over, 1) end
+    end
+end
 
-local function SlowTick() FontTick(); LookTick(); TweakTick() end
+local function SlowTick()
+    FontTick()
+    LookTick()
+    TweakTick()
+    if ns.SyncChatCopy then ns.SyncChatCopy() end
+end
 
 -- the menu calls this when a chat look slider moves
 function ns.RefreshChatLook()
     for cf, st in pairs(look) do st.spacing = nil; st.bgAlpha = nil end
+    ns.Ticker.Wake("chat_slow")
+end
+
+function ns.RefreshChatTweaks()
+    SyncFader()
+    ns.Ticker.Wake("chat_slow")
 end
 
 ---------------------------------------------------------------------------
@@ -248,7 +310,9 @@ ns.RefreshChatBindings = ApplyBindings
 -- The combat log is left alone here (it has its own rewriter, see CombatLogView.lua).
 ---------------------------------------------------------------------------
 local issecret = issecretvalue or function() return false end
-local tagState = setmetatable({}, { __mode = "k" })     -- chat frame -> { n =, newest = }
+local tagState = setmetatable({}, { __mode = "k" })     -- chat frame -> { n =, newest =, hooked = }
+local tagDirty = true
+local allTagHooked = false
 
 local function TagPredicate(message)
     if issecret(message) or type(message) ~= "string" then return false end
@@ -259,17 +323,37 @@ local function TagTransform(message, ...)
     return ns.ShortenChatLine(message), ...             -- everything after the text passes through untouched
 end
 
-local function TagTick()
-    if not (ns.ChatOption("chatShortChannels") or ns.ChatOption("chatShortSpeech")) then return end
+local TagTick
+local function OnChatDisplayRefreshed()
+    tagDirty = true
+    ns.Ticker.Add("chat_tags", 0, TagTick)
+    ns.Ticker.Wake("chat_tags")
+end
+
+TagTick = function()
+    if not (ns.ChatOption("chatShortChannels") or ns.ChatOption("chatShortSpeech")) then
+        ns.Ticker.Remove("chat_tags")
+        return
+    end
+    tagDirty = false
+    local isCLFn = _G.IsCombatLog
+    local foundAny, unhooked = false, false
     for i = 1, NUM do
-        local cf = _G["ChatFrame" .. i]
-        local isCombatLog = cf and ((_G.IsCombatLog and _G.IsCombatLog(cf)) or i == 2)
+        local cf = GetChat(i)
+        local isCombatLog = cf and ((isCLFn and isCLFn(cf)) or i == 2)
         if cf and not isCombatLog and cf.historyBuffer and cf.TransformMessages then
+            foundAny = true
+            local st = tagState[cf]
+            if not st then st = {}; tagState[cf] = st end
+            if not st.hooked then
+                if cf.AddOnDisplayRefreshedCallback then
+                    st.hooked = pcall(cf.AddOnDisplayRefreshedCallback, cf, OnChatDisplayRefreshed)
+                end
+                if not st.hooked then unhooked = true end
+            end
             local hb = cf.historyBuffer
             local n = hb:GetNumElements()
             local newest = (n > 0) and hb:GetEntryAtIndex(1) or nil
-            local st = tagState[cf]
-            if not st then st = {}; tagState[cf] = st end
             if st.n ~= n or st.newest ~= newest then
                 pcall(cf.TransformMessages, cf, TagPredicate, TagTransform)
                 local n2 = hb:GetNumElements()
@@ -277,54 +361,50 @@ local function TagTick()
             end
         end
     end
+    allTagHooked = foundAny and not unhooked
+    if allTagHooked and not tagDirty then
+        ns.Ticker.Remove("chat_tags")
+    elseif not allTagHooked then
+        ns.Ticker.Add("chat_tags", 0.15, TagTick)
+    end
 end
 
 -- called by the menu when an option changes: look at every window's lines again
 function ns.RefreshChatTags()
-    for cf in pairs(tagState) do tagState[cf] = nil end
+    for cf, st in pairs(tagState) do st.n = nil; st.newest = nil end
+    tagDirty = true
+    ns.Ticker.Add("chat_tags", 0, TagTick)
+    ns.Ticker.Wake("chat_tags")
 end
 
 ---------------------------------------------------------------------------
--- Events + poller
+-- Events + shared scheduler
 ---------------------------------------------------------------------------
-local acc = 0
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("UPDATE_BINDINGS")
+ev:RegisterEvent("UPDATE_CHAT_WINDOWS")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_LOGIN" then
         ApplyBindings()
-        -- tags: checked 20 times a second so a new line is shortened before you read it
-        local tagAcc = 0
-        local tagFrame = CreateFrame("Frame")
-        tagFrame:SetScript("OnUpdate", function(_, elapsed)
-            tagAcc = tagAcc + elapsed
-            if tagAcc < 0.05 then return end
-            tagAcc = 0
-            local ok, err = pcall(TagTick)
-            if not ok and not ns.chatTagErrored then
-                ns.chatTagErrored = true
-                ns.Print("chat tag error (please report): " .. tostring(err))
-            end
-        end)
-
-        self:SetScript("OnUpdate", function(_, elapsed)
-            acc = acc + elapsed
-            if acc < 0.25 then return end
-            acc = 0
-            local ok, err = pcall(SlowTick)
-            if not ok and not ns.chatFontErrored then
-                ns.chatFontErrored = true
-                ns.Print("chat font error (please report): " .. tostring(err))
-            end
-        end)
+        SyncFader()
+        ns.Ticker.Add("chat_tags", 0.15, TagTick)
+        ns.Ticker.Wake("chat_tags")
+        ns.Ticker.Add("chat_slow", 0.5, SlowTick)
+        ns.Ticker.Wake("chat_slow")
+    elseif event == "UPDATE_CHAT_WINDOWS" then
+        tagDirty = true
+        ns.Ticker.Add("chat_tags", 0, TagTick)
+        ns.Ticker.Wake("chat_tags")
     elseif event == "UPDATE_BINDINGS" then
         ApplyBindings()
     elseif event == "PLAYER_REGEN_ENABLED" then
         if pending then ApplyBindings() end
     end
 end)
+
+ns.OnFontChanged(FontTick)
 
 function ns.DebugChat()
     local sel = _G.FCFDock_GetSelectedWindow and _G.GENERAL_CHAT_DOCK and _G.FCFDock_GetSelectedWindow(_G.GENERAL_CHAT_DOCK)

@@ -90,8 +90,15 @@ local KEYWORD = {
     BATTLEGROUND_LEADER   = { "BGL", "instance" },
 }
 
+local tagCache = {}
 local function Tag(colorKey, letters)
-    return "|cff" .. ns.ChatColor(colorKey) .. "[" .. letters .. "]|r"
+    local hex = ns.ChatColor(colorKey)
+    local k = colorKey .. ":" .. letters
+    local c = tagCache[k]
+    if c and c.hex == hex then return c.str end
+    local str = "|cff" .. hex .. "[" .. letters .. "]|r"
+    tagCache[k] = { hex = hex, str = str }
+    return str
 end
 
 -- one channel link:  |Hchannel:KEY|h[TEXT]|h   ->   |Hchannel:KEY|h<colored [TAG]>|h
@@ -114,19 +121,28 @@ local function ChannelReplacement(key, label)
     return nil                    -- unknown kind of channel (community ...): leave alone
 end
 
--- " says: " / " yells: " / " whispers: " exactly as THIS client writes them
+-- " says: " / " yells: " / " whispers: " exactly as THIS client writes them (cached once)
 local SPEECH = {
     { global = "CHAT_SAY_GET",     letters = "S", color = "say" },
     { global = "CHAT_YELL_GET",    letters = "Y", color = "yell" },
     { global = "CHAT_WHISPER_GET", letters = "W", color = "whisper" },
 }
 
-local function SpeechSuffix(spec)
+local function SpeechNeedle(spec)
     local fmt = _G[spec.global]
-    if type(fmt) ~= "string" then return nil end
+    if fmt == spec.fmt then return spec.needle end
+    spec.fmt = fmt
+    if type(fmt) ~= "string" then
+        spec.needle = nil
+        return nil
+    end
     local suffix = fmt:gsub("^%%s", "")          -- "%s says: "  ->  " says: "
-    if suffix == "" or suffix == fmt then return nil end
-    return suffix
+    if suffix == "" or suffix == fmt then
+        spec.needle = nil
+        return nil
+    end
+    spec.needle = "]|h" .. suffix
+    return spec.needle
 end
 
 -- true if this line still has something to shorten (cheap: used on every line)
@@ -134,9 +150,9 @@ function ns.ChatLineNeedsWork(text)
     if type(text) ~= "string" then return false end
     if ns.ChatOption("chatShortChannels") and text:find("|Hchannel:[^|]+|h%[") then return true end
     if ns.ChatOption("chatShortSpeech") then
-        for _, spec in ipairs(SPEECH) do
-            local suffix = SpeechSuffix(spec)
-            if suffix and text:find("]|h" .. suffix, 1, true) then return true end
+        for i = 1, #SPEECH do
+            local needle = SpeechNeedle(SPEECH[i])
+            if needle and text:find(needle, 1, true) then return true end
         end
     end
     return false
@@ -152,11 +168,12 @@ function ns.ShortenChatLine(text)
     end
 
     if ns.ChatOption("chatShortSpeech") then
-        for _, spec in ipairs(SPEECH) do
-            local suffix = SpeechSuffix(spec)
-            if suffix then
+        for i = 1, #SPEECH do
+            local spec = SPEECH[i]
+            local needle = SpeechNeedle(spec)
+            if needle then
                 -- the speaker's name link ends in "]|h", then comes " says: "
-                local s, e = out:find("]|h" .. suffix, 1, true)
+                local s, e = out:find(needle, 1, true)
                 if s and s < 300 then
                     out = out:sub(1, s + 2) .. Tag(spec.color, spec.letters) .. ": " .. out:sub(e + 1)
                 end
