@@ -47,26 +47,42 @@ end
 
 -- Text we create: remember size/flags so a font change can restyle it.
 local styled = setmetatable({}, { __mode = "k" })   -- fontstring -> { size, flags }
+local fontCallbacks = {}
 
-function ns.StyleText(fs, size, flags)
-    flags = flags or "OUTLINE"
-    styled[fs] = { size, flags }
-    SafeSetFont(fs, ns.FontPathFor(ns.CurrentFontKey()), size, flags)
-end
-
-function ns.ApplyFont()
-    local path = ns.FontPathFor(ns.CurrentFontKey())
-    for fs, s in pairs(styled) do SafeSetFont(fs, path, s[1], s[2]) end
-    -- Blizzard's own labels we restyle (names, keybinds) pick the change up
-    -- themselves: their pollers call ns.ForceFont every tick. The game-wide font
-    -- (UIFont.lua) is told to redo its pass too.
-    if ns.RefreshUIFont then ns.RefreshUIFont() end
+function ns.OnFontChanged(fn)
+    fontCallbacks[#fontCallbacks + 1] = fn
 end
 
 -- Text Blizzard owns (name labels, keybinds): keep our chosen font on it.
 -- `rec` is a table the caller keeps per FontString; it remembers Blizzard's
 -- original font so "Default" can put it back.
 local function Norm(p) return p and (p:lower():gsub("/", "\\")) or nil end
+
+local cachedFontKey, cachedFontPath, cachedFontNorm
+local function UpdateFontCache()
+    local key = ns.CurrentFontKey()
+    if key ~= cachedFontKey then
+        cachedFontKey = key
+        cachedFontPath = ns.FontPathFor(key)
+        cachedFontNorm = Norm(cachedFontPath)
+    end
+end
+
+function ns.StyleText(fs, size, flags)
+    flags = flags or "OUTLINE"
+    styled[fs] = { size, flags }
+    UpdateFontCache()
+    SafeSetFont(fs, cachedFontPath, size, flags)
+end
+
+function ns.ApplyFont()
+    cachedFontKey = nil
+    UpdateFontCache()
+    local path = cachedFontPath
+    for fs, s in pairs(styled) do SafeSetFont(fs, path, s[1], s[2]) end
+    if ns.RefreshUIFont then ns.RefreshUIFont() end
+    for i = 1, #fontCallbacks do pcall(fontCallbacks[i]) end
+end
 
 -- How much bigger than Blizzard's own size the Player/Target name labels are.
 -- Default +2 ("slightly bigger"); the menu slider sets KutzUIDB.nameBonus.
@@ -93,27 +109,60 @@ function ns.ForceFont(fs, rec, sizeBonus, followSize, forceSize)
         else
             rec.origPath, rec.origSize, rec.origFlags = path, size, flags
         end
+        rec.origNorm = Norm(rec.origPath)
     end
 
-    local wantPath = ns.FontPathFor(ns.CurrentFontKey()) or rec.origPath
+    UpdateFontCache()
+    local wantPath = cachedFontPath or rec.origPath
 
     if forceSize then
-        if Norm(path) ~= Norm(wantPath) or math.abs((size or 0) - forceSize) > 0.01 then
+        if path == rec.seenPath and wantPath == rec.seenWant and size and math.abs(size - forceSize) <= 0.01 then
+            return
+        end
+        local wantNorm = cachedFontNorm or rec.origNorm
+        if Norm(path) ~= wantNorm or math.abs((size or 0) - forceSize) > 0.01 then
             fs:SetFont(wantPath, forceSize, rec.origFlags or flags)
+            local nowPath = fs:GetFont()
+            if nowPath and Norm(nowPath) == wantNorm then
+                rec.seenPath, rec.seenWant = nowPath, wantPath
+            end
+        else
+            rec.seenPath, rec.seenWant = path, wantPath
         end
         return
     end
 
     if followSize then
-        if Norm(path) ~= Norm(wantPath) then fs:SetFont(wantPath, size, flags) end
+        if path == rec.seenPath and wantPath == rec.seenWant then
+            return
+        end
+        local wantNorm = cachedFontNorm or rec.origNorm
+        if Norm(path) ~= wantNorm then
+            fs:SetFont(wantPath, size, flags)
+            local nowPath = fs:GetFont()
+            if nowPath and Norm(nowPath) == wantNorm then
+                rec.seenPath, rec.seenWant = nowPath, wantPath
+            end
+        else
+            rec.seenPath, rec.seenWant = path, wantPath
+        end
         return
     end
 
     local wantSize = (rec.origSize or size) + (sizeBonus or 0)
+    if path == rec.seenPath and wantPath == rec.seenWant and size and math.abs(size - wantSize) <= 0.01 then
+        return
+    end
     local wantFlags = rec.origFlags or flags
-
-    if Norm(path) ~= Norm(wantPath) or math.abs((size or 0) - wantSize) > 0.01 then
+    local wantNorm = cachedFontNorm or rec.origNorm
+    if Norm(path) ~= wantNorm or math.abs((size or 0) - wantSize) > 0.01 then
         fs:SetFont(wantPath, wantSize, wantFlags)
+        local nowPath = fs:GetFont()
+        if nowPath and Norm(nowPath) == wantNorm then
+            rec.seenPath, rec.seenWant = nowPath, wantPath
+        end
+    else
+        rec.seenPath, rec.seenWant = path, wantPath
     end
 end
 
@@ -155,18 +204,22 @@ end
 
 -- Our list, plus the bar textures of any other addon that registers them with LibSharedMedia
 -- (if you have such an addon; nothing is required or bundled).
+local texListCache, texListCount
 function ns.TextureList()
     local LSM = _G.LibStub and _G.LibStub("LibSharedMedia-3.0", true)
     if not LSM then return ns.TEXTURES end
+    local ok, names = pcall(LSM.List, LSM, "statusbar")
+    local n = (ok and type(names) == "table") and #names or 0
+    if texListCache and texListCount == n then return texListCache end
     local list = {}
     for _, t in ipairs(ns.TEXTURES) do list[#list + 1] = t end
-    local ok, names = pcall(LSM.List, LSM, "statusbar")
     if ok and type(names) == "table" then
         for _, name in ipairs(names) do
             local path = LSM:Fetch("statusbar", name, true)
             if path then list[#list + 1] = { key = "lsm:" .. name, name = name .. "  (SharedMedia)", path = path } end
         end
     end
+    texListCache, texListCount = list, n
     return list
 end
 
@@ -206,4 +259,124 @@ function ns.SetFrameHidden(frame, hide, restoreAlpha)
         if rec.mouse and frame.EnableMouse then frame:EnableMouse(true) end
         hiddenRecs[frame] = nil
     end
+end
+
+---------------------------------------------------------------------------
+-- Shared low-rate scheduler (ONE OnUpdate frame for all periodic tasks;
+-- hides itself and clears OnUpdate when 0 tasks are active, zero GC/tick).
+---------------------------------------------------------------------------
+do
+    local driver = CreateFrame("Frame")
+    driver:RegisterEvent("PLAYER_LOGIN")
+    driver:SetScript("OnEvent", function() end)
+    driver:Hide()
+
+    local list = {}
+    local byId = {}
+    local activeCount = 0
+    local active = false
+    local running = false
+    local needsCompact = false
+
+    local function Compact()
+        local w = 0
+        for r = 1, #list do
+            local t = list[r]
+            if not t.removed then
+                w = w + 1
+                if w ~= r then list[w] = t end
+            end
+        end
+        for i = w + 1, #list do list[i] = nil end
+        needsCompact = false
+    end
+
+    local function StopIfEmpty()
+        if activeCount <= 0 then
+            activeCount = 0
+            if active then
+                active = false
+                driver:SetScript("OnUpdate", nil)
+                driver:Hide()
+            end
+        end
+    end
+
+    local function Step(_, elapsed)
+        running = true
+        local n = #list
+        for i = 1, n do
+            local task = list[i]
+            if task and not task.removed then
+                local acc = task.acc + elapsed
+                if acc >= task.interval then
+                    task.acc = 0
+                    local ok, err = pcall(task.fn, acc)
+                    if not ok and not task.errored then
+                        task.errored = true
+                        if ns.Print then ns.Print(tostring(task.id) .. " error (please report): " .. tostring(err)) end
+                    end
+                else
+                    task.acc = acc
+                end
+            end
+        end
+        running = false
+        if needsCompact then Compact() end
+        StopIfEmpty()
+    end
+
+    local Ticker = {}
+
+    function Ticker.Add(id, interval, fn)
+        local task = byId[id]
+        if task then
+            task.interval = interval
+            task.fn = fn
+            if task.removed then
+                task.removed = false
+                activeCount = activeCount + 1
+            end
+        else
+            task = { id = id, interval = interval, fn = fn, acc = 0, removed = false }
+            byId[id] = task
+            list[#list + 1] = task
+            activeCount = activeCount + 1
+        end
+        if not active then
+            active = true
+            driver:SetScript("OnUpdate", Step)
+            driver:Show()
+        end
+    end
+
+    function Ticker.Remove(id)
+        local task = byId[id]
+        if not task then return end
+        byId[id] = nil
+        if not task.removed then
+            task.removed = true
+            activeCount = activeCount - 1
+        end
+        if running then
+            needsCompact = true
+        else
+            Compact()
+            StopIfEmpty()
+        end
+    end
+
+    function Ticker.Wake(id)
+        local task = byId[id]
+        if task and not task.removed then
+            task.acc = task.interval
+        end
+    end
+
+    function Ticker.Has(id)
+        local task = byId[id]
+        return task ~= nil and not task.removed
+    end
+
+    ns.Ticker = Ticker
 end
