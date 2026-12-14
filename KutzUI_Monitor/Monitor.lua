@@ -344,7 +344,7 @@ C_Timer.After(20, function() if not InCombatLockdown() and ns.MemSnapshot then p
 ---------------------------------------------------------------------------
 -- The report
 ---------------------------------------------------------------------------
-local function Clock(t) return t and date("%H:%M:%S", t) or "?" end
+local function Clock(t) return (t and _G.date) and date("%H:%M:%S", t) or "?" end
 local function Dur(sec)
     sec = math.max(0, math.floor(sec))
     if sec >= 3600 then return string.format("%dh %02dm", math.floor(sec / 3600), math.floor((sec % 3600) / 60)) end
@@ -557,7 +557,7 @@ function Report()
     for i = #store.history, 1, -1 do
         local s = store.history[i]
         L(string.format("  %s  %d min  %d fps  errors %d%s  blocked %d  hitches %d (worst %d ms)%s",
-            date("%Y-%m-%d %H:%M", s.t0 or 0), s.minutes or 0, s.fps or 0, s.errors or 0,
+            _G.date and date("%Y-%m-%d %H:%M", s.t0 or 0) or "?", s.minutes or 0, s.fps or 0, s.errors or 0,
             (s.errAddons and s.errAddons ~= "") and (" (" .. s.errAddons .. ")") or "",
             s.blocked or 0, s.hitches or 0, s.worstMs or 0,
             (s.cpuTop and s.cpuTop ~= "") and ("  CPU: " .. s.cpuTop) or ""))
@@ -619,107 +619,499 @@ function Report()
         findings = findings, errors = errList, blocked = blockedList,
         memoryGrowth = growthList, history = hist,
     }
-    return table.concat(lines, "\n"), cand
+    local topRamName, topRamKb = "-", 0
+    for name, kb in pairs(mem) do
+        if type(kb) == "number" and kb > topRamKb then topRamName, topRamKb = name, kb end
+    end
+    local snap = {
+        loaded = #loaded, profiling = profiling, cpuSpan = cpuSpan,
+        rows = list, cand = cand, errs = errs, taints = ts,
+        topRamName = topRamName, topRamKb = topRamKb,
+        avgFps = (cur.frameSum or 0) > 0 and math.floor(cur.frames / cur.frameSum + 0.5) or nil,
+        worstMs = math.floor((cur.worst or 0) * 1000 + 0.5),
+    }
+    return table.concat(lines, "\n"), cand, snap
 end
 
 ---------------------------------------------------------------------------
--- The window (same build as the chat copy window)
+-- The window (redesigned with ns.Kit: KPI strip, CPU toggle, 4 tabs)
 ---------------------------------------------------------------------------
 local frame
 
-local function Build()
-    frame = CreateFrame("Frame", "KutzMonitorFrame", UIParent)
-    frame.edit, frame.plain = false, false
-    frame:SetSize(900, 560)
-    frame:SetPoint("CENTER")
-    frame:SetFrameStrata("DIALOG")
-    frame:SetClampedToScreen(true)
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+local function TagLook(tag, C)
+    if tag == "ERRORS" or tag == "KUTZUI MODULE FAILED" then return "ERRORS", C.DANGER end
+    if tag == "BLOCKED" then return "BLOCKED", C.WARNING end
+    if tag == "CPU" then return "CPU", C.ACCENT_GOLD end
+    if tag == "MEMORY GROWTH" then return "MEMORY", C.WARNING end
+    if tag == "BIG" then return "BIG", C.INFO end
+    if tag == "HITCHES" then return "HITCHES", C.WARNING end
+    return tostring(tag or "INFO"), C.TEXT_SECONDARY
+end
 
-    local edge = frame:CreateTexture(nil, "BACKGROUND")
-    edge:SetColorTexture(0.17, 0.18, 0.24, 1)
-    edge:SetPoint("TOPLEFT", -1, 1); edge:SetPoint("BOTTOMRIGHT", 1, -1)
-    local bg = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
-    bg:SetColorTexture(0.045, 0.05, 0.07, 0.97)
+local function BuildKpiCard(parent, Kit, C, x, width, label)
+    local card = CreateFrame("Frame", nil, parent)
+    card:SetSize(width, 58)
+    card:SetPoint("TOPLEFT", x, -10)
+    local bg = Kit.Fill(card, "BACKGROUND", C.BG_SURFACE)
     bg:SetAllPoints()
+    Kit.Border(card, C.BORDER_SUBTLE)
+    local lbl = Kit.Text(card, Kit.MICRO, C.TEXT_MUTED, "LEFT")
+    lbl:SetPoint("TOPLEFT", 10, -8)
+    lbl:SetText(label)
+    local val = Kit.Text(card, 16, C.TEXT_PRIMARY, "LEFT")
+    val:SetPoint("TOPLEFT", 10, -22)
+    val:SetWidth(width - 16)
+    val:SetWordWrap(false)
+    local sub = Kit.Text(card, Kit.MICRO, C.TEXT_SECONDARY, "LEFT")
+    sub:SetPoint("BOTTOMLEFT", 10, 6)
+    sub:SetWidth(width - 16)
+    sub:SetWordWrap(false)
+    card.val, card.sub = val, sub
+    return card
+end
 
-    frame.title = frame:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(frame.title, 14)
-    frame.title:SetTextColor(1, 0.82, 0)
-    frame.title:SetPoint("TOPLEFT", 14, -12)
-    frame.title:SetText("Addon monitor")
+local function BuildOverviewTab(parent, Kit, C)
+    local pane = CreateFrame("Frame", nil, parent)
+    pane:SetAllPoints()
+    local card = Kit.CreateCard(pane, { title = "Ranked findings", count = 0 })
+    card:SetPoint("TOPLEFT", 0, 0)
+    card:SetPoint("BOTTOMRIGHT", 0, 34)
+    pane.card = card
 
-    frame.hint = frame:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(frame.hint, 11)
-    frame.hint:SetTextColor(0.62, 0.65, 0.72)
-    frame.hint:SetPoint("TOPLEFT", 14, -34)
-    frame.hint:SetWidth(870)
-    frame.hint:SetJustifyH("LEFT")
-    frame.hint:SetText("Click in the text, press Ctrl+A then Ctrl+C to copy it. Refresh updates the numbers.")
+    local VISIBLE, ROW_H = 10, 30
+    local rows, data, offset = {}, {}, 0
+    local listHost = CreateFrame("Frame", nil, card)
+    listHost:SetPoint("TOPLEFT", 10, -card.top)
+    listHost:SetPoint("BOTTOMRIGHT", -18, 8)
 
-    local function Button(label, w, x, onClick)
-        local b = CreateFrame("Button", nil, frame)
-        b:SetSize(w, 24)
-        b:SetPoint("BOTTOMRIGHT", x, 12)
-        local e = b:CreateTexture(nil, "BACKGROUND"); e:SetColorTexture(0.17, 0.18, 0.24, 1); e:SetAllPoints()
-        local f = b:CreateTexture(nil, "BACKGROUND", nil, 1); f:SetColorTexture(0.11, 0.12, 0.16, 1)
-        f:SetPoint("TOPLEFT", 1, -1); f:SetPoint("BOTTOMRIGHT", -1, 1)
-        local hl = b:CreateTexture(nil, "HIGHLIGHT"); hl:SetColorTexture(1, 0.82, 0, 0.12); hl:SetAllPoints()
-        local t = b:CreateFontString(nil, "OVERLAY")
-        ns.StyleText(t, 12)
-        t:SetPoint("CENTER")
-        t:SetText(label)
-        b:SetScript("OnClick", onClick)
-        return b
+    local empty = Kit.Text(listHost, Kit.BODY, C.SUCCESS, "CENTER")
+    empty:SetPoint("CENTER", 0, 0)
+    empty:SetText("All clear - no errors, no blocked actions, nothing heavy yet.")
+
+    for i = 1, VISIBLE do
+        local r = CreateFrame("Frame", nil, listHost)
+        r:SetHeight(ROW_H)
+        r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+        r:SetPoint("RIGHT", 0, 0)
+        if i % 2 == 0 then
+            local z = Kit.Fill(r, "BACKGROUND", C.BG_ROW_ALT)
+            z:SetAllPoints()
+        end
+        r.badge = Kit.CreateBadge(r, "INFO", C.INFO)
+        r.badge:SetPoint("LEFT", 4, 0)
+        r.text = Kit.Text(r, Kit.BODY, C.TEXT_PRIMARY, "LEFT")
+        r.text:SetPoint("LEFT", 86, 0)
+        r.text:SetPoint("RIGHT", -6, 0)
+        r.text:SetWordWrap(false)
+        r.kitTip = false
+        r:EnableMouse(true)
+        r:SetScript("OnEnter", Kit.ShowTip)
+        r:SetScript("OnLeave", Kit.HideTip)
+        r:Hide()
+        rows[i] = r
     end
-    Button("Close", 90, -14, function() frame:Hide() end)
-    Button("Select all", 100, -112, function()
-        if frame.edit then frame.edit:SetFocus(); frame.edit:HighlightText() end
-    end)
-    Button("Refresh", 90, -220, function() ns.MonitorOpen() end)
-    Button("Reset counts", 120, -318, function()
-        cur = Fresh(); store.cur = cur; cpuPrev = {}
-        ns.MonitorOpen()
-    end)
 
-    local ok, box = pcall(CreateFrame, "Frame", nil, frame, "ScrollingEditBoxTemplate")
+    local bar
+    local function Render()
+        local n = #data
+        offset = math.max(0, math.min(offset, n - VISIBLE))
+        empty:SetShown(n == 0)
+        for i = 1, VISIBLE do
+            local r, item = rows[i], data[offset + i]
+            if item then
+                local label, color = TagLook(item.tag, C)
+                r.badge:SetBadge(label, color)
+                r.text:SetText(item.text)
+                r.kitTip = "[" .. label .. "] " .. item.text
+                r:Show()
+            else
+                r.kitTip = false
+                r:Hide()
+            end
+        end
+        bar:SetShown(n > VISIBLE)
+        bar:Update()
+    end
+
+    bar = Kit.CreateScrollbar(card, nil, {
+        width = 8, wheelTarget = listHost,
+        total = function() return #data end,
+        visible = function() return VISIBLE end,
+        getOffset = function() return offset end,
+        setOffset = function(v) offset = v; Render() end,
+    })
+    bar:SetPoint("TOPRIGHT", -6, -card.top)
+    bar:SetPoint("BOTTOMRIGHT", -6, 8)
+
+    local summary = Kit.Text(pane, Kit.SMALL, C.TEXT_SECONDARY, "LEFT")
+    summary:SetPoint("BOTTOMLEFT", 4, 8)
+    summary:SetPoint("BOTTOMRIGHT", -4, 8)
+    summary:SetWordWrap(false)
+
+    function pane.Update(snap)
+        data = snap.cand or {}
+        offset = 0
+        card:SetCount(#data)
+        Render()
+        local h = cur.hist or {}
+        local smooth = cur.frames > 0 and (100 * ((h[1] or 0) + (h[2] or 0)) / cur.frames) or 0
+        summary:SetText(string.format("Session %s  |  %d addons loaded  |  %d frames (%.1f%% under 17 ms)  |  worst frame %d ms",
+            Dur(time() - cur.t0), snap.loaded or 0, cur.frames or 0, smooth, snap.worstMs or 0))
+    end
+    return pane
+end
+
+local function BuildAddonsTab(parent, Kit, C)
+    local pane = CreateFrame("Frame", nil, parent)
+    pane:SetAllPoints()
+    local readout = Kit.Text(pane, Kit.SMALL, C.TEXT_MUTED, "RIGHT")
+    readout:SetPoint("BOTTOMRIGHT", -4, 4)
+    local hint = Kit.Text(pane, Kit.SMALL, C.TEXT_MUTED, "LEFT")
+    hint:SetPoint("BOTTOMLEFT", 4, 4)
+    hint:SetText("Click any column header to sort. Memory growth needs ~40 min of session notes.")
+
+    local cols = {
+        { key = "name",    title = "Addon",     width = 250, align = "LEFT" },
+        { key = "err",     title = "Errors",    width = 72,  align = "RIGHT",
+          color = function(r) local c = (r.err or 0) > 0 and C.DANGER or C.TEXT_MUTED; return c[1], c[2], c[3] end },
+        { key = "taint",   title = "Blocked",   width = 80,  align = "RIGHT",
+          color = function(r) local c = (r.taint or 0) > 0 and C.WARNING or C.TEXT_MUTED; return c[1], c[2], c[3] end },
+        { key = "kb",      title = "Memory",    width = 104, align = "RIGHT",
+          text = function(r) return KB(r.kb) end,
+          color = function(r) local c = (r.kb or 0) >= BIG_ADDON_KB and C.INFO or C.TEXT_PRIMARY; return c[1], c[2], c[3] end },
+        { key = "grow",    title = "Growth/hr", width = 108, align = "RIGHT",
+          text = function(r) return r.grow and KB(r.grow) or "-" end,
+          color = function(r) local c = (r.grow or 0) >= LEAK_KB_PER_HOUR and C.WARNING or C.TEXT_SECONDARY; return c[1], c[2], c[3] end },
+        { key = "cpuAvg",  title = "CPU avg",   width = 100, align = "RIGHT",
+          text = function(r) return r.cpuAvg and string.format("%.2f ms/s", r.cpuAvg) or "-" end,
+          color = function(r) local c = (r.cpuAvg or 0) >= CPU_HEAVY_AVG and C.ACCENT_GOLD or C.TEXT_SECONDARY; return c[1], c[2], c[3] end },
+        { key = "cpuPeak", title = "CPU peak",  width = 100, align = "RIGHT",
+          text = function(r) return r.cpuPeak and string.format("%.1f ms/s", r.cpuPeak) or "-" end,
+          color = function(r) local c = (r.cpuPeak or 0) >= CPU_HEAVY_PEAK and C.WARNING or C.TEXT_SECONDARY; return c[1], c[2], c[3] end },
+    }
+    local tbl = Kit.CreateSortableTable(pane, cols, {
+        width = 848, height = 342, rowHeight = 22,
+        sortKey = "kb", sortDesc = true, tiebreak = "name",
+        readout = readout, emptyText = "No addons measured yet.",
+    })
+    tbl:SetPoint("TOPLEFT", 0, 0)
+    function pane.Update(snap)
+        tbl:SetData(snap.rows or {})
+    end
+    return pane
+end
+
+local function BuildErrorsTab(parent, Kit, C)
+    local pane = CreateFrame("Frame", nil, parent)
+    pane:SetAllPoints()
+    local card = Kit.CreateCard(pane, { title = "Lua errors & blocked actions", count = 0 })
+    card:SetPoint("TOPLEFT", 0, 0)
+    card:SetPoint("BOTTOMRIGHT", 0, 0)
+
+    local VISIBLE, ROW_H = 8, 38
+    local rows, entries, offset = {}, {}, 0
+    local listHost = CreateFrame("Frame", nil, card)
+    listHost:SetPoint("TOPLEFT", 10, -card.top)
+    listHost:SetPoint("BOTTOMRIGHT", -18, 8)
+
+    local empty = Kit.Text(listHost, Kit.BODY, C.SUCCESS, "CENTER")
+    empty:SetPoint("CENTER", 0, 0)
+    empty:SetText("No Lua errors or blocked actions recorded this session.")
+
+    for i = 1, VISIBLE do
+        local r = CreateFrame("Frame", nil, listHost)
+        r:SetHeight(ROW_H)
+        r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+        r:SetPoint("RIGHT", 0, 0)
+        if i % 2 == 0 then
+            local z = Kit.Fill(r, "BACKGROUND", C.BG_ROW_ALT)
+            z:SetAllPoints()
+        end
+        r.badge = Kit.CreateBadge(r, "ERROR", C.DANGER)
+        r.badge:SetPoint("TOPLEFT", 4, -5)
+        r.head = Kit.Text(r, Kit.SMALL, C.ACCENT_GOLD, "LEFT")
+        r.head:SetPoint("TOPLEFT", 82, -5)
+        r.head:SetPoint("RIGHT", -6, 0)
+        r.head:SetWordWrap(false)
+        r.detail = Kit.Text(r, Kit.SMALL, C.TEXT_PRIMARY, "LEFT")
+        r.detail:SetPoint("BOTTOMLEFT", 82, 5)
+        r.detail:SetPoint("RIGHT", -6, 0)
+        r.detail:SetWordWrap(false)
+        r.kitTip, r.kitTipTitle = false, false
+        r:EnableMouse(true)
+        r:SetScript("OnEnter", Kit.ShowTip)
+        r:SetScript("OnLeave", Kit.HideTip)
+        r:Hide()
+        rows[i] = r
+    end
+
+    local bar
+    local function Render()
+        local n = #entries
+        offset = math.max(0, math.min(offset, n - VISIBLE))
+        empty:SetShown(n == 0)
+        for i = 1, VISIBLE do
+            local r, item = rows[i], entries[offset + i]
+            if item then
+                r.badge:SetBadge(item.badge, item.color)
+                r.head:SetText(item.head)
+                r.detail:SetText(item.detail)
+                r.kitTipTitle = item.head
+                r.kitTip = item.tip
+                r:Show()
+            else
+                r.kitTip, r.kitTipTitle = false, false
+                r:Hide()
+            end
+        end
+        bar:SetShown(n > VISIBLE)
+        bar:Update()
+    end
+
+    bar = Kit.CreateScrollbar(card, nil, {
+        width = 8, wheelTarget = listHost,
+        total = function() return #entries end,
+        visible = function() return VISIBLE end,
+        getOffset = function() return offset end,
+        setOffset = function(v) offset = v; Render() end,
+    })
+    bar:SetPoint("TOPRIGHT", -6, -card.top)
+    bar:SetPoint("BOTTOMRIGHT", -6, 8)
+
+    function pane.Update(snap)
+        entries = {}
+        for _, e in ipairs(snap.errs or {}) do
+            local head = string.format("%dx  %s%s  (%s - %s%s)", e.count, e.addon,
+                e.via and " via Blizzard" or "", Clock(e.first), Clock(e.last), e.combat and ", combat" or "")
+            local msg = OneLine(e.msg)
+            local tip = msg
+            if e.stack and e.stack ~= "" then tip = tip .. "\n\n" .. e.stack:sub(1, 320) end
+            entries[#entries + 1] = { badge = "ERROR", color = C.DANGER, head = head, detail = msg, tip = tip }
+        end
+        for _, t in ipairs(snap.taints or {}) do
+            local head = string.format("%dx  %s  (%s)", t.count, t.addon, t.kind)
+            entries[#entries + 1] = { badge = "BLOCKED", color = C.WARNING, head = head, detail = t.fn,
+                tip = string.format("%s action: %s (first %s, last %s)", t.kind, t.fn, Clock(t.first), Clock(t.last)) }
+        end
+        offset = 0
+        card:SetCount(#entries)
+        Render()
+    end
+    return pane
+end
+
+local function BuildCopyTab(parent, Kit, C, win)
+    local pane = CreateFrame("Frame", nil, parent)
+    pane:SetAllPoints()
+
+    local hint = Kit.Text(pane, Kit.SMALL, C.TEXT_SECONDARY, "LEFT")
+    hint:SetPoint("TOPLEFT", 2, -2)
+    hint:SetText("Full plain-text report. Click inside or press Select all, then Ctrl+C to copy.")
+
+    local selectBtn = Kit.CreateButton(pane, {
+        text = "Select all", width = 104, height = 22, icon = "copy",
+        tooltip = "Selects the full report text so you can copy it with Ctrl+C.",
+        onClick = function()
+            if win.edit then win.edit:SetFocus(); win.edit:HighlightText() end
+        end,
+    })
+    selectBtn:SetPoint("TOPRIGHT", 0, 0)
+
+    local inset = CreateFrame("Frame", nil, pane)
+    inset:SetPoint("TOPLEFT", 0, -28)
+    inset:SetPoint("BOTTOMRIGHT", 0, 0)
+    local ibg = Kit.Fill(inset, "BACKGROUND", C.BG_INPUT)
+    ibg:SetAllPoints()
+    Kit.Border(inset, C.BORDER_SUBTLE)
+
+    local ok, box = pcall(CreateFrame, "Frame", nil, inset, "ScrollingEditBoxTemplate")
     local scrollingEdit = ok and box and type(box.GetEditBox) == "function" and box:GetEditBox() or nil
     if scrollingEdit then
-        box:SetPoint("TOPLEFT", 14, -58)
-        box:SetPoint("BOTTOMRIGHT", -34, 46)
-        frame.box = box
-        frame.edit = scrollingEdit
-        local okBar, bar = pcall(CreateFrame, "EventFrame", nil, frame, "MinimalScrollBar")
+        box:SetPoint("TOPLEFT", 8, -8)
+        box:SetPoint("BOTTOMRIGHT", -24, 8)
+        win.box = box
+        win.edit = scrollingEdit
+        local okBar, bar = pcall(CreateFrame, "EventFrame", nil, inset, "MinimalScrollBar")
         if okBar and bar and _G.ScrollUtil and box.ScrollBox then
-            bar:SetPoint("TOPLEFT", box, "TOPRIGHT", 8, 0)
-            bar:SetPoint("BOTTOMLEFT", box, "BOTTOMRIGHT", 8, 0)
+            bar:SetPoint("TOPLEFT", box, "TOPRIGHT", 6, 0)
+            bar:SetPoint("BOTTOMLEFT", box, "BOTTOMRIGHT", 6, 0)
             pcall(_G.ScrollUtil.RegisterScrollBoxWithScrollBar, box.ScrollBox, bar)
         end
     else
-        local eb = CreateFrame("EditBox", nil, frame)
+        local eb = CreateFrame("EditBox", nil, inset)
         eb:SetMultiLine(true)
-        eb:SetPoint("TOPLEFT", 14, -58)
-        eb:SetPoint("BOTTOMRIGHT", -14, 46)
-        frame.edit = eb
-        frame.plain = true
+        eb:SetPoint("TOPLEFT", 8, -8)
+        eb:SetPoint("BOTTOMRIGHT", -8, 8)
+        win.edit = eb
+        win.plain = true
     end
-    local eb = frame.edit
+    local eb = win.edit
     eb:SetAutoFocus(false)
-    ns.StyleText(eb, 12, "")
-    eb:SetTextColor(0.9, 0.92, 0.96)
-    eb:SetScript("OnEscapePressed", function() frame:Hide() end)
+    Kit.StyleText(eb, Kit.BODY, "")
+    eb:SetTextColor(C.TEXT_PRIMARY[1], C.TEXT_PRIMARY[2], C.TEXT_PRIMARY[3])
+    eb:SetScript("OnEscapePressed", function() win:Hide() end)
+    return pane
+end
 
-    if _G.UISpecialFrames then table.insert(_G.UISpecialFrames, "KutzMonitorFrame") end
+local function Build()
+    local Kit = ns.Kit
+    local C = Kit.C
+    frame = Kit.CreateWindow({
+        name = "KutzMonitorFrame", width = 880, height = 580,
+        title = "Addon Monitor", subtitle = "errors, taint, frame hitches and memory across every addon",
+        footer = true,
+    })
+    frame:ClearAllPoints()
+    frame:SetPoint("CENTER")
+    frame.box, frame.edit, frame.plain = false, false, false
+
+    -- Top KPI strip (5 cards + CPU profiling toggle)
+    local kpiW, kpiGap = 128, 8
+    frame.kpiErr   = BuildKpiCard(frame.body, Kit, C, 16,                     kpiW, "ERRORS")
+    frame.kpiTaint = BuildKpiCard(frame.body, Kit, C, 16 + (kpiW + kpiGap),   kpiW, "BLOCKED")
+    frame.kpiFps   = BuildKpiCard(frame.body, Kit, C, 16 + 2*(kpiW + kpiGap), kpiW, "AVG FPS")
+    frame.kpiHitch = BuildKpiCard(frame.body, Kit, C, 16 + 3*(kpiW + kpiGap), kpiW, "HITCHES >=100MS")
+    frame.kpiRam   = BuildKpiCard(frame.body, Kit, C, 16 + 4*(kpiW + kpiGap), kpiW, "TOP RAM")
+
+    local cpuWanted = ProfilingOn()
+    local cpuDirty = false
+    local cpuBtn
+    local cpuHint = Kit.Text(frame.body, Kit.MICRO, C.TEXT_MUTED, "CENTER")
+    cpuHint:SetPoint("TOPRIGHT", -16, -46)
+    cpuHint:SetWidth(172)
+    cpuHint:SetWordWrap(true)
+
+    local function SyncCpuUi()
+        cpuBtn:SetLabel("CPU Profiling: " .. (cpuWanted and "ON" or "OFF"))
+        cpuBtn:SetVariant(cpuWanted and "primary" or "default")
+        if cpuDirty then
+            cpuHint:SetText("Saved - /reload to apply")
+            cpuHint:SetTextColor(C.WARNING[1], C.WARNING[2], C.WARNING[3], 1)
+        else
+            cpuHint:SetText(cpuWanted and "Measuring CPU (click to stop)" or "Click to enable (needs /reload)")
+            cpuHint:SetTextColor(C.TEXT_MUTED[1], C.TEXT_MUTED[2], C.TEXT_MUTED[3], 1)
+        end
+    end
+    cpuBtn = Kit.CreateButton(frame.body, {
+        text = "CPU Profiling: OFF", width = 172, height = 30, icon = "gauge",
+        tooltip = "Toggles the game's scriptProfile CVar so Addon Monitor can measure per-addon CPU ms/s. Takes effect after /reload.",
+        onClick = function()
+            cpuWanted = not cpuWanted
+            cpuDirty = true
+            pcall(SetCVar, "scriptProfile", cpuWanted and "1" or "0")
+            SyncCpuUi()
+        end,
+    })
+    cpuBtn:SetPoint("TOPRIGHT", -16, -12)
+    frame.syncCpu = function()
+        if not cpuDirty then cpuWanted = ProfilingOn() end
+        SyncCpuUi()
+    end
+
+    -- 4 Tabs
+    local tabHost = CreateFrame("Frame", nil, frame.body)
+    tabHost:SetPoint("TOPLEFT", 16, -116)
+    tabHost:SetPoint("BOTTOMRIGHT", -16, 10)
+
+    local panes = {
+        overview = BuildOverviewTab(tabHost, Kit, C),
+        addons   = BuildAddonsTab(tabHost, Kit, C),
+        errors   = BuildErrorsTab(tabHost, Kit, C),
+        copy     = BuildCopyTab(tabHost, Kit, C, frame),
+    }
+    frame.panes = panes
+
+    local tabBar = Kit.CreateTabBar(frame.body, {
+        height = 28,
+        items = {
+            { key = "overview", label = "Overview",       icon = "triangle-alert" },
+            { key = "addons",   label = "Addons",         icon = "gauge" },
+            { key = "errors",   label = "Errors & Taint", icon = "info" },
+            { key = "copy",     label = "Copy Report",    icon = "copy" },
+        },
+        onSelect = function(key)
+            for k, p in pairs(panes) do p:SetShown(k == key) end
+        end,
+    })
+    tabBar:SetPoint("TOPLEFT", 16, -78)
+    tabBar:SetPoint("TOPRIGHT", -16, -78)
+    frame.tabBar = tabBar
+    tabBar:Select("overview")
+
+    -- Footer controls
+    local refreshBtn = Kit.CreateButton(frame.footer, {
+        text = "Refresh", width = 98, height = 26, icon = "refresh-cw", variant = "primary",
+        tooltip = "Re-reads memory, errors, hitches and CPU stats right now.",
+        onClick = function() ns.MonitorOpen() end,
+    })
+    refreshBtn:SetPoint("LEFT", 14, 0)
+
+    local resetBtn = Kit.CreateButton(frame.footer, {
+        text = "Reset counts", width = 122, height = 26, icon = "trash-2", variant = "danger",
+        tooltip = "Clears this session's error, taint, hitch and CPU counters.",
+        onClick = function()
+            cur = Fresh(); store.cur = cur; cpuPrev = {}
+            ns.MonitorOpen()
+        end,
+    })
+    resetBtn:SetPoint("LEFT", refreshBtn, "RIGHT", 8, 0)
+
+    local copyBtn = Kit.CreateButton(frame.footer, {
+        text = "Select all", width = 104, height = 26, icon = "copy",
+        tooltip = "Switches to Copy Report and selects the whole report for Ctrl+C.",
+        onClick = function()
+            tabBar:Select("copy")
+            if frame.edit then frame.edit:SetFocus(); frame.edit:HighlightText() end
+        end,
+    })
+    copyBtn:SetPoint("LEFT", resetBtn, "RIGHT", 8, 0)
+
+    local closeBtn = Kit.CreateButton(frame.footer, {
+        text = "Close", width = 90, height = 26, icon = "x",
+        onClick = function() frame:Hide() end,
+    })
+    closeBtn:SetPoint("RIGHT", -14, 0)
+
     frame:Hide()
 end
 
 function ns.MonitorOpen()
     if not frame then Build() end
-    local text = Report()
+    local Kit = ns.Kit
+    local C = Kit.C
+    local text, _, snap = Report()
+
+    -- KPI values
+    local errC = cur.errTotal > 0 and C.DANGER or C.SUCCESS
+    frame.kpiErr.val:SetText(tostring(cur.errTotal))
+    frame.kpiErr.val:SetTextColor(errC[1], errC[2], errC[3], 1)
+    frame.kpiErr.sub:SetText(cur.errTotal == 0 and "clean" or "Lua errors")
+
+    local taintC = cur.taintTotal > 0 and C.WARNING or C.SUCCESS
+    frame.kpiTaint.val:SetText(tostring(cur.taintTotal))
+    frame.kpiTaint.val:SetTextColor(taintC[1], taintC[2], taintC[3], 1)
+    frame.kpiTaint.sub:SetText(cur.taintTotal == 0 and "clean" or "taint events")
+
+    local fps = snap.avgFps
+    local fpsC = (not fps and C.TEXT_MUTED) or (fps >= 60 and C.SUCCESS) or (fps >= 30 and C.WARNING) or C.DANGER
+    frame.kpiFps.val:SetText(fps and tostring(fps) or "--")
+    frame.kpiFps.val:SetTextColor(fpsC[1], fpsC[2], fpsC[3], 1)
+    frame.kpiFps.sub:SetText(cur.frames > 0 and (Kit.FormatCompact(cur.frames) .. " frames") or "sampling...")
+
+    local hitchC = cur.hitchN >= 5 and C.WARNING or (cur.hitchN > 0 and C.ACCENT_GOLD or C.SUCCESS)
+    frame.kpiHitch.val:SetText(tostring(cur.hitchN))
+    frame.kpiHitch.val:SetTextColor(hitchC[1], hitchC[2], hitchC[3], 1)
+    frame.kpiHitch.sub:SetText(snap.worstMs > 0 and ("worst " .. snap.worstMs .. " ms") or "no hitches")
+
+    frame.kpiRam.val:SetText(snap.topRamKb > 0 and KB(snap.topRamKb) or "-")
+    frame.kpiRam.val:SetTextColor(C.INFO[1], C.INFO[2], C.INFO[3], 1)
+    frame.kpiRam.sub:SetText(snap.topRamName or "-")
+
+    frame.syncCpu()
+    frame.panes.overview.Update(snap)
+    frame.panes.addons.Update(snap)
+    frame.panes.errors.Update(snap)
+
     if frame.plain then                              -- no scrolling box: only the top of the report fits
         local keep, n = {}, 0
         for line in text:gmatch("[^\n]+") do
@@ -764,7 +1156,13 @@ ns.RegisterSlash("mon", function(arg)
             ns.Print("monitor: CPU profiling is " .. (ProfilingOn() and "ON" or "OFF") .. ".  /kutz mon cpu on | off  (then /reload)")
         end
     else
-        ns.Print("/kutz mon  |  print  |  reset  |  alert on|off  |  cpu on|off")
+        ns.Kit.PrintHelp("/kutz mon", {
+            { "/kutz mon", "open the Addon Monitor window" },
+            { "/kutz mon print", "print the top findings in chat" },
+            { "/kutz mon reset", "reset session counters" },
+            { "/kutz mon alert on|off", "toggle chat alerts for new errors" },
+            { "/kutz mon cpu on|off", "toggle CPU profiling (requires /reload)" },
+        })
     end
 end)
 
