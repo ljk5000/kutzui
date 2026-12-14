@@ -29,9 +29,19 @@ ns.Module("frames", function()
 local issecret = issecretvalue or function() return false end
 
 local FLAT       = "Interface\\Buttons\\WHITE8X8"
+-- the bars' fill: KutzUI's own soft grayscale gradient (the bar colour tints it), flat if it is missing
+local function TexturePath(key)
+    local list = ns.TEXTURES
+    if type(list) == "table" then
+        for i = 1, #list do if list[i].key == key then return list[i].path end end
+    end
+    return FLAT
+end
+local BAR_TEX    = TexturePath("kutz_gradient")
+local DEFICIT    = { 0.08, 0.09, 0.12, 0.95 }   -- the missing part of the health bar: dark slate, not see-through
 local POWER_H    = 10          -- the power bar's thickness
 local GAP        = 2           -- between the health and the power bar
-local NUMBERS_W  = 46          -- room for the health number / percent at the right end of the health bar
+local NUMBERS_W  = 56          -- room for the health number / percent at the right end of the health bar
 local NAME_SIZE, NUM_SIZE, POWER_SIZE = 12, 10, 10
 
 local DEFAULT_W, DEFAULT_H = 240, 44       -- Blizzard's bar is 124 x 15-20
@@ -265,17 +275,20 @@ local function Create(unit)
     f:SetScript("OnShow", function(self) self.dirty = true end)
 
     f.health = CreateFrame("StatusBar", nil, f)
-    f.health:SetStatusBarTexture(FLAT)
+    f.health:SetStatusBarTexture(BAR_TEX)
     f.health:SetMinMaxValues(0, 1)
     f.health:SetValue(1)
+    f.health.bg = f.health:CreateTexture(nil, "BACKGROUND")        -- the health you are missing
+    f.health.bg:SetAllPoints()
+    f.health.bg:SetColorTexture(DEFICIT[1], DEFICIT[2], DEFICIT[3], DEFICIT[4])
 
     f.power = CreateFrame("StatusBar", nil, f)
-    f.power:SetStatusBarTexture(FLAT)
+    f.power:SetStatusBarTexture(BAR_TEX)
     f.power:SetMinMaxValues(0, 1)
     f.power:SetValue(0)
     f.power.bg = f.power:CreateTexture(nil, "BACKGROUND")
     f.power.bg:SetAllPoints()
-    f.power.bg:SetColorTexture(0, 0, 0, 0.5)
+    f.power.bg:SetColorTexture(DEFICIT[1], DEFICIT[2], DEFICIT[3], DEFICIT[4])
 
     -- the text sits in frames of its own, above the bars
     local hold = CreateFrame("Frame", nil, f.health)
@@ -575,11 +588,36 @@ local debuffs = { c = nil, err = nil, failed = false, hid = false, shown = nil, 
 
 local function DebuffsWanted() return On() and not (KutzUIDB and KutzUIDB.debuffsTop == false) end
 
+-- The frame around each debuff is coloured by its dispel type, in Blizzard's own DebuffTypeColor values.
+local DISPEL_COLOR = {
+    Magic   = { 0.20, 0.60, 1.00 },
+    Curse   = { 0.60, 0.00, 1.00 },
+    Disease = { 0.60, 0.40, 0.00 },
+    Poison  = { 0.00, 0.60, 0.00 },
+    none    = { 0.80, 0.00, 0.00 },        -- no dispel type (or one the game hides from us)
+}
+local function DispelRGB(dispelName)
+    local c = (not issecret(dispelName) and type(dispelName) == "string" and DISPEL_COLOR[dispelName]) or DISPEL_COLOR.none
+    return c[1], c[2], c[3]
+end
+
+-- The buttons belong to the game's aura container, which fills them itself (in combat too, and the
+-- aura - with its dispel type - may be hidden from addons). So the colour is handed to the game: a
+-- second frame texture is registered as the button's dispel-type texture (AddDispelTypeTexture, when
+-- this client has it), and the game tints it per aura. Underneath it, the plain red "no type" frame;
+-- the registered one starts red too, so a client that never tints it looks exactly as before.
 local function InitDebuffButton(b)
     b:SetSize(DEBUFF_SIZE, DEBUFF_SIZE)
-    local edge = b:CreateTexture(nil, "BACKGROUND")                  -- the red frame around each debuff
+    local edge = b:CreateTexture(nil, "BACKGROUND")                  -- the frame around each debuff
     edge:SetAllPoints()
-    edge:SetColorTexture(0.75, 0.12, 0.12, 1)
+    edge:SetColorTexture(1, 1, 1, 1)
+    edge:SetVertexColor(DispelRGB(nil))
+    local typed = b:CreateTexture(nil, "BACKGROUND", nil, 1)          -- tinted by the game per dispel type
+    typed:SetAllPoints()
+    typed:SetColorTexture(1, 1, 1, 1)
+    typed:SetVertexColor(DispelRGB(nil))
+    if not (b.AddDispelTypeTexture and pcall(b.AddDispelTypeTexture, b, typed)) then typed:Hide() end
+    b.kutzEdge, b.kutzTyped = edge, typed
     local icon = b:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("TOPLEFT", 1, -1)
     icon:SetPoint("BOTTOMRIGHT", -1, 1)

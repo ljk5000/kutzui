@@ -4,8 +4,11 @@
 -- When you hover a piece of gear, Blizzard shows what you are wearing next to it. Both tooltips look
 -- alike, and the only hint is a tiny "Equipped" tab on one of them. This makes it obvious:
 --
---   * the tooltip of what you are WEARING   green border + a green "EQUIPPED" bar
---   * the tooltip of what you are HOVERING  orange border + an orange "NOT EQUIPPED" bar
+--   * the tooltip of what you are WEARING   blue border + a dark header with a check mark and "EQUIPPED"
+--   * the tooltip of what you are HOVERING  orange border + a dark header with a pointer and "NOT EQUIPPED"
+--
+-- Blue / orange stay apart for every common kind of colour blindness, and each look also has its own
+-- icon and word, so the colour is never the only signal.
 --
 -- (menu: Tooltip and bags page, "Label equipped / not equipped on gear comparisons")
 --
@@ -20,8 +23,10 @@ ns.Module("tooltip", function()
 
 local issecret = issecretvalue or function() return false end
 
-local EQUIPPED     = { r = 0.20, g = 0.85, b = 0.40, text = "EQUIPPED" }
-local NOT_EQUIPPED = { r = 1.00, g = 0.55, b = 0.10, text = "NOT EQUIPPED" }
+local Kit = ns.Kit
+local C = Kit.C
+local EQUIPPED     = { r = C.INFO[1], g = C.INFO[2], b = C.INFO[3], text = "EQUIPPED", icon = "check" }
+local NOT_EQUIPPED = { r = C.WARNING[1], g = C.WARNING[2], b = C.WARNING[3], text = "NOT EQUIPPED", icon = "mouse-pointer-2" }
 
 -- the tooltip you hover, and the comparison tooltips Blizzard attaches to it
 local GROUPS = {
@@ -29,7 +34,7 @@ local GROUPS = {
     { main = "ItemRefTooltip", shop = { "ItemRefShoppingTooltip1", "ItemRefShoppingTooltip2" } },
 }
 
-local BAR_HEIGHT = 22
+local BAR_HEIGHT = 20
 local styled  = {}                -- tooltip -> the look we gave it (EQUIPPED / NOT_EQUIPPED)
 local banners = {}                -- tooltip -> our label bar
 
@@ -73,11 +78,19 @@ local function Banner(tooltip)
     if bar then return bar end
     bar = CreateFrame("Frame", nil, tooltip)          -- a child, so it hides with the tooltip by itself
     bar:SetHeight(BAR_HEIGHT)
-    bar.bg = bar:CreateTexture(nil, "BACKGROUND")
+    bar.above = 0                                     -- neither true nor false: the first Place() always anchors it
+    -- dark base, a faint wash of the look's colour on top, a 1px border and a 2px accent strip on the left
+    bar.bg = Kit.Fill(bar, "BACKGROUND", C.BG_WINDOW)
     bar.bg:SetAllPoints()
-    bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    bar.text:SetPoint("CENTER", 0, 0)
-    bar.text:SetTextColor(0.04, 0.04, 0.04, 1)        -- dark text on the bright bar
+    bar.tint = bar:CreateTexture(nil, "BACKGROUND", nil, 1)
+    bar.tint:SetAllPoints()
+    bar.edges = Kit.Border(bar, C.BORDER_STRONG)
+    bar.strip = bar:CreateTexture(nil, "ARTWORK")
+    bar.strip:SetPoint("TOPLEFT", 1, -1); bar.strip:SetPoint("BOTTOMLEFT", 1, 1); bar.strip:SetWidth(2)
+    bar.text = Kit.Text(bar, Kit.SMALL, C.TEXT_PRIMARY, "CENTER")
+    bar.text:SetPoint("CENTER", 8, 0)
+    bar.icon = Kit.Icon(bar, "check", 12, C.TEXT_PRIMARY)
+    bar.icon:SetPoint("RIGHT", bar.text, "LEFT", -5, 0)
     banners[tooltip] = bar
     return bar
 end
@@ -91,8 +104,15 @@ local function Style(tooltip, look)
     local bar = Banner(tooltip)
     Place(bar, tooltip)
     if styled[tooltip] ~= look then
-        bar.bg:SetColorTexture(look.r, look.g, look.b, 0.95)
+        bar.tint:SetColorTexture(look.r, look.g, look.b, 0.14)
+        Kit.SetBorderColor(bar.edges, C.BORDER_STRONG)
+        bar.edges[1]:SetColorTexture(look.r, look.g, look.b, 0.9)      -- accent on the edge facing the tooltip
+        bar.edges[2]:SetColorTexture(look.r, look.g, look.b, 0.9)
+        bar.strip:SetColorTexture(look.r, look.g, look.b, 1)
         bar.text:SetText(look.text)
+        bar.text:SetTextColor(look.r, look.g, look.b, 1)
+        Kit.SetIcon(bar.icon, look.icon)
+        bar.icon:SetVertexColor(look.r, look.g, look.b, 1)
         styled[tooltip] = look
     end
     bar:Show()
