@@ -9,7 +9,7 @@
   "diagnostics.globals": [
     "CurveConstants", "GameTooltip_SetDefaultAnchor", "GetUnitName", "LoadAddOn", "MerchantFrame",
     "PlayerFrame_UpdateStatus", "ColorPickerFrame", "FACTION_BAR_COLORS", "RAID_CLASS_COLORS", "RegisterUnitWatch",
-    "ReloadUI", "STANDARD_TEXT_FONT", "SlashCmdList", "StaticPopup_Hide", "TooltipUtil", "UnregisterUnitWatch",
+    "ReloadUI", "STANDARD_TEXT_FONT", "SlashCmdList", "StaticPopup_Hide", "TooltipUtil", "UnregisterUnitWatch", "UISpecialFrames",
     "FakePlayerArt", "FakeTargetArt", "KutzCopyChatFrame", "KutzFpsReadout", "KutzLayoutPanel",
     "KutzMeterSwapButton", "KutzPlayerCastBar", "KutzTargetCastBar", "KutzToTFrame"
   ]

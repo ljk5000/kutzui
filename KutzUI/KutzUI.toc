@@ -8,6 +8,7 @@
 Core.lua
 Common.lua
 Icons.lua
+KutzKit.lua
 Profiles.lua
 UnitText.lua
 UnitBars.lua

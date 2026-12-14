@@ -358,6 +358,91 @@ end
 notes[#notes + 1] = ("login handled by %d frames; KutzUIDB = %s"):format(#login, tostring(KutzUIDB ~= nil))
 
 ---------------------------------------------------------------------------
+-- 1b. the shared widget kit (KutzKit.lua): formatting and every widget, built and driven once
+---------------------------------------------------------------------------
+do
+    local Kit = ns.Kit
+    if not Kit then problem("KutzKit: ns.Kit was not created") else
+        local money = {
+            { 0, "0c" }, { 7, "7c" }, { 150, "1s 50c" }, { -150, "-1s 50c" }, { 10000, "1g" },
+            { 123456, "12g 34s 56c" }, { 1000050, "100g 50c" }, { 990000, "99g" },
+        }
+        for _, m in ipairs(money) do
+            local got = Kit.FormatMoney(m[1], { plain = true })
+            if got ~= m[2] then problem(("KutzKit.FormatMoney(%d) gave %q, expected %q"):format(m[1], got, m[2])) end
+        end
+        if not Kit.FormatMoney(123456):find("|cff", 1, true) then problem("KutzKit.FormatMoney is not colour-coded by default") end
+        local compact = { { 999, "999" }, { 1234, "1.2k" }, { 45600, "45.6k" }, { 123456, "123k" }, { 1400000, "1.4M" }, { -2500, "-2.5k" } }
+        for _, m in ipairs(compact) do
+            local got = Kit.FormatCompact(m[1])
+            if got ~= m[2] then problem(("KutzKit.FormatCompact(%d) gave %q, expected %q"):format(m[1], got, m[2])) end
+        end
+        local printed = {}
+        Kit.PrintHelp("/kutz", { { "/kutz", "settings" }, { "/kutz mon", "monitor" } }, function(s) printed[#printed + 1] = s end)
+        if #printed ~= 3 or not printed[3]:find("/kutz mon", 1, true) then problem("KutzKit.PrintHelp did not print a header and one line per command") end
+
+        safely("KutzKit widgets", function()
+            local win = Kit.CreateWindow({ name = "KutzKitHarnessWindow", width = 300, height = 200, title = "T", subtitle = "s", version = "1", footer = true })
+            if not (win.header and win.body and win.footer and win.closeButton) then problem("KutzKit.CreateWindow is missing a part") end
+            local inEsc = false
+            for _, n in ipairs(UISpecialFrames) do if n == "KutzKitHarnessWindow" then inEsc = true end end
+            if not inEsc then problem("KutzKit.CreateWindow did not register the window for Esc") end
+            win.closeButton._scripts.OnClick(win.closeButton, "LeftButton")
+            if win._shown then problem("KutzKit window close button did not hide the window") end
+            local card = Kit.CreateCard(win.body, { title = "Section", count = 3 })
+            card:SetCount(4)
+            local clicks = 0
+            local b = Kit.CreateButton(card, { text = "Go", icon = "check", variant = "primary", tooltip = "tip", onClick = function() clicks = clicks + 1 end })
+            b._scripts.OnEnter(b); b._scripts.OnMouseDown(b); b._scripts.OnMouseUp(b); b._scripts.OnLeave(b)
+            b._scripts.OnClick(b, "LeftButton")
+            b:SetKitEnabled(false, "because")
+            b._scripts.OnClick(b, "LeftButton")
+            if clicks ~= 1 then problem("KutzKit button: a disabled button still clicked (or an enabled one did not)") end
+            for _, v in ipairs({ "default", "danger", "ghost" }) do b:SetVariant(v) end
+            local on = false
+            local sw = Kit.CreateSwitch(card, { label = "Switch", onToggle = function(self, want) on = want; self:SetKitChecked(want) end })
+            sw._scripts.OnClick(sw)
+            if not on or not sw.kitChecked then problem("KutzKit switch did not toggle") end
+            local typed
+            local box = Kit.CreateEditBox(card, { search = true, placeholder = "Search", onTextChanged = function(t) typed = t end })
+            box.edit:SetText("abc"); box.edit._scripts.OnTextChanged(box.edit, true)
+            if typed ~= "abc" or not box.kitClear._shown then problem("KutzKit edit box: typing did not report the text or show the clear button") end
+            box.kitClear._scripts.OnClick(box.kitClear, "LeftButton")
+            if typed ~= "" or box.edit:GetText() ~= "" then problem("KutzKit edit box: the clear button did not clear") end
+            local items, chosen = {}, "k3"
+            for i = 1, 14 do items[i] = { key = "k" .. i, name = "Item " .. i, texture = "Interface\\Buttons\\WHITE8X8" } end
+            local dd = Kit.CreateDropdown(card, { items = items, get = function() return chosen end, set = function(k) chosen = k end })
+            if dd.kitText:GetText() ~= "Item 3" then problem("KutzKit dropdown does not show the current choice") end
+            dd._scripts.OnClick(dd, "LeftButton")
+            local pop = _G["KutzUIKitPopover"]
+            if not (pop and pop._shown) then problem("KutzKit dropdown did not open its list") else
+                local row = pop.kitRows[2]
+                row._scripts.OnClick(row)
+                if chosen ~= "k2" or pop._shown then problem("KutzKit dropdown: picking a row did not choose it and close the list") end
+            end
+            local tbl = Kit.CreateSortableTable(card, { { key = "name", title = "Name", width = 120 }, { key = "kb", title = "KB", width = 60, align = "RIGHT" } },
+                { width = 200, height = 120, sortKey = "kb", sortDesc = true })
+            tbl:SetData({ { name = "b", kb = 5 }, { name = "a", kb = 50 }, { name = "c", kb = 1 } })
+            if tbl.kitData[1].name ~= "a" then problem("KutzKit table did not sort by the chosen column") end
+            tbl.kitHeaders[1]._scripts.OnClick(tbl.kitHeaders[1])
+            tbl.kitHeaders[1]._scripts.OnClick(tbl.kitHeaders[1])
+            if tbl.kitData[1].name ~= "a" or tbl.kitSortDesc then problem("KutzKit table: clicking a header twice did not sort it ascending") end
+            tbl:SetData({})
+            if not tbl.kitEmpty._shown then problem("KutzKit table shows no empty-state message") end
+            local ro = UIParent:CreateFontString()
+            local off = 0
+            local bar = Kit.CreateScrollbar(card, nil, { readout = ro, total = function() return 40 end, visible = function() return 12 end,
+                getOffset = function() return off end, setOffset = function(v) off = v end })
+            bar:Update()
+            if ro:GetText() ~= "1-12 of 40" then problem("KutzKit scrollbar readout says " .. tostring(ro:GetText())) end
+            bar:Scroll(-1)
+            if off ~= 3 or ro:GetText() ~= "4-15 of 40" then problem("KutzKit scrollbar: the wheel did not move the list") end
+            Kit.Flash(card)
+        end)
+    end
+end
+
+---------------------------------------------------------------------------
 -- 2. open the menu and build every page
 ---------------------------------------------------------------------------
 local widgetsBefore = #all

@@ -52,6 +52,8 @@ if (process.env.TAINTLINT_DIR) {
 } else {
     console.log("SKIP  secret values (taintlint): set TAINTLINT_DIR to run it (see tools/README.md)");
 }
+const kit = run("check_kit.js");
+report("shared widget kit (KutzKit.lua) standalone and in step with the icon atlas", /OK kit/.test(kit), kit);
 const crafting = run("check_crafting_time.js");
 report("profession batch estimates and countdown", /OK crafting/.test(crafting), crafting);
 const subcraft = run("check_sub_craft.js");

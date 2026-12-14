@@ -177,4 +177,8 @@ for aspect, (mw, mh) in {4: (256, 64), 8: (256, 32), 16: (512, 32), 32: (512, 16
     make_mask("kutz_mask_round_%d.tga" % aspect, mw, mh, 0.28 * mh)
     make_mask("kutz_mask_pill_%d.tga" % aspect, mw, mh, 0.5 * mh)
 
+# KutzKit switches: a 2:1 pill for the track and a circle (1:1 pill) for the knob.
+make_mask("kutz_mask_pill_2.tga", 64, 32, 16)
+make_mask("kutz_mask_pill_1.tga", 32, 32, 16)
+
 print("wrote textures and masks to", os.path.abspath(OUT))
