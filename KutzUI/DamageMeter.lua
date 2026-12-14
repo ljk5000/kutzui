@@ -169,14 +169,28 @@ end
 ---------------------------------------------------------------------------
 local button
 local function MakeButton()
+    local Kit = ns.Kit
+    local C = Kit.C
     button = CreateFrame("Button", "KutzMeterSwapButton", UIParent)
-    button:SetSize(46, 16)
+    button:SetSize(60, 20)
     button:SetFrameStrata("HIGH")
-    local bg = button:CreateTexture(nil, "BACKGROUND"); bg:SetColorTexture(0, 0, 0, 0.55); bg:SetAllPoints()
-    local hl = button:CreateTexture(nil, "HIGHLIGHT"); hl:SetColorTexture(1, 0.82, 0, 0.18); hl:SetAllPoints()
-    button.text = button:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(button.text, 10)
-    button.text:SetPoint("CENTER")
+    local bg = Kit.Fill(button, "BACKGROUND", C.BG_WINDOW)
+    bg:SetAllPoints()
+    Kit.Border(button, C.BORDER_STRONG)
+    local hl = Kit.Fill(button, "HIGHLIGHT", C.BG_ROW_HOVER)
+    hl:SetAllPoints()
+    button.icon = Kit.Icon(button, "chart-no-axes-combined", 12, C.ACCENT_GOLD)
+    button.icon:SetPoint("LEFT", 5, 0)
+    button.text = Kit.Text(button, Kit.MICRO, C.TEXT_PRIMARY, "LEFT")
+    button.text:SetPoint("LEFT", button.icon, "RIGHT", 4, 0)
+    button:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOPRIGHT")
+        local toLog = ns.DMMode() == "meter"
+        GameTooltip:SetText(toLog and "Switch to Combat Log" or "Switch to Damage Meter", C.ACCENT_GOLD[1], C.ACCENT_GOLD[2], C.ACCENT_GOLD[3])
+        GameTooltip:AddLine("Click or type /kutz meter to toggle.", C.TEXT_SECONDARY[1], C.TEXT_SECONDARY[2], C.TEXT_SECONDARY[3])
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     button:SetScript("OnClick", function() ns.DMSwap() end)
     button:SetAlpha(0)
     button:EnableMouse(false)
@@ -217,10 +231,12 @@ local function HoverTick()
         MakeButton()
         button:SetPoint("TOPRIGHT", cl, "TOPRIGHT", -2, -2)
     end
-    local label = ns.DMMode() == "meter" and "Log" or "Meter"
+    local toLog = ns.DMMode() == "meter"
+    local label = toLog and "Log" or "Meter"
     if button.lastLabel ~= label then
         button.lastLabel = label
         button.text:SetText(label)
+        if button.icon then ns.Kit.SetIcon(button.icon, toLog and "scroll-text" or "chart-no-axes-combined") end
     end
     local over = cl:IsMouseOver() or button:IsMouseOver()
     if over ~= button.shown then

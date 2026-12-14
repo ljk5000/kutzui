@@ -204,7 +204,11 @@ local function BuildFpsPage()
         function() return ns.FpsOption("fpsShow") end,
         function(v) ns.SetFpsOption("fpsShow", v and true or false) end,
         "Your frame rate and your world latency (the delay that matters while you play), updated twice a second.")
-    p:Cycler("Where", ns.FPS_PLACES,
+    p:Check("Colour-code FPS and latency thresholds",
+        function() return ns.FpsOption("fpsColor") end,
+        function(v) ns.SetFpsOption("fpsColor", v and true or false) end,
+        "Tints the readout green when smooth (>=60 fps, <=100 ms), amber under load, and red on heavy drops (<30 fps or >250 ms).")
+    p:Dropdown("Where", ns.FPS_PLACES,
         function() return ns.FpsOption("fpsPlace") end,
         function(k) ns.SetFpsOption("fpsPlace", k) end,
         { tip = "The top-left corner, the top centre, or the top right just left of the minimap (the very top-right corner is taken by the clock and the minimap's zone bar)." })

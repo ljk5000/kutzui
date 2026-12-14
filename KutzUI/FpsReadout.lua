@@ -21,6 +21,7 @@ local DEFAULTS = {
     fpsY     = 0,
     fpsSize  = 11,
     fpsAlpha = 70,          -- percent
+    fpsColor = false,       -- optional colour thresholds (green / amber / red)
 }
 
 ns.FPS_PLACES = {
@@ -83,6 +84,15 @@ local function Place()
     end
 end
 
+local function ThresholdColor(f, m)
+    local C = ns.Kit.C
+    if not ns.FpsOption("fpsColor") then return C.TEXT_PRIMARY end
+    if f < 30 or m > 250 then return C.DANGER end
+    if f < 60 or m > 100 then return C.WARNING end
+    return C.SUCCESS
+end
+
+local lastColor
 local function Update()
     local show = ns.FpsOption("fpsShow")
     frame:SetShown(show)
@@ -90,25 +100,33 @@ local function Update()
         ns.Ticker.Remove("fpsreadout")
         return
     end
-    if dirty or (lastPlace == "minimap" and not lastCluster and _G.MinimapCluster) then
+    local needStyle = dirty or (lastPlace == "minimap" and not lastCluster and _G.MinimapCluster)
+    if needStyle then
         dirty = false
         Place()
         local size = ns.FpsOption("fpsSize")
         if frame.size ~= size then
             frame.size = size
-            frame:SetSize(math.max(150, math.ceil(size * 14)), math.max(14, size + 4))
             ns.StyleText(frame.text, size)
         end
         frame:SetAlpha(ns.FpsOption("fpsAlpha") / 100)
-        frame.text:SetTextColor(0.85, 0.87, 0.92)
+        lastColor = nil
     end
     local fps = GetFramerate and GetFramerate() or 0
     local _, _, home, world = GetNetStats()
     local ms = (world and world > 0) and world or home or 0
     local f, m = math.floor(fps + 0.5), math.floor(ms + 0.5)
-    if f ~= lastFps or m ~= lastMs then
+    if f ~= lastFps or m ~= lastMs or needStyle then
         lastFps, lastMs = f, m
         frame.text:SetFormattedText("%d fps  %d ms", f, m)
+        local sw = frame.text:GetStringWidth() or 0
+        local size = frame.size > 0 and frame.size or ns.FpsOption("fpsSize")
+        frame:SetSize(math.max(96, math.ceil(sw + 10)), math.max(14, size + 4))
+        local c = ThresholdColor(f, m)
+        if c ~= lastColor then
+            lastColor = c
+            frame.text:SetTextColor(c[1], c[2], c[3], 1)
+        end
     end
 end
 

@@ -267,6 +267,32 @@ function ns.OpenSettings()
     ns.ToggleLayoutPanel()
 end
 
+local SLASH_HELP = {
+    { "/kutz",                    "open the settings window" },
+    { "/kutz help",               "show this command list" },
+    { "/kutz grid",               "toggle the screen alignment grid" },
+    { "/kutz move [reset]",       "show / hide tooltip location boxes" },
+    { "/kutz bags reset",         "reset saved bag position" },
+    { "/kutz copy",               "open the copy-chat window" },
+    { "/kutz meter [log|meter|both]", "swap between combat log and damage meter" },
+    { "/kutz mon",                "open Addon Monitor (when KutzUI_Monitor is enabled)" },
+    { "/kutz mem",                "print addon memory report" },
+    { "/kutz debug",              "print diagnostic info" },
+}
+
+local function PrintHelp()
+    if ns.Kit and ns.Kit.PrintHelp then
+        ns.Kit.PrintHelp("/kutz", SLASH_HELP)
+        return
+    end
+    local list = {}
+    for name in pairs(slash) do list[#list + 1] = name end
+    table.sort(list)
+    ns.Print("/kutz (menu) | " .. table.concat(list, " | "))
+end
+
+slash.help = PrintHelp
+
 SLASH_KUTZUI1 = "/kutz"
 SlashCmdList["KUTZUI"] = function(msg)
     local cmd, arg = strsplit(" ", strlower(strtrim(msg or "")), 2)
@@ -276,8 +302,5 @@ SlashCmdList["KUTZUI"] = function(msg)
     end
     local fn = slash[cmd]
     if fn then fn(arg); return end
-    local list = {}
-    for name in pairs(slash) do list[#list + 1] = name end
-    table.sort(list)
-    ns.Print("/kutz (menu) | " .. table.concat(list, " | "))
+    PrintHelp()
 end

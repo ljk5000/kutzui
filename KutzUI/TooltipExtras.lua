@@ -22,7 +22,7 @@ local ADDON_NAME, ns = ...
 ns.Module("tooltip", function()
 
 local issecret = issecretvalue or function() return false end
-local ID_HEX = "8a8fa3"
+local ID_HEX = (ns.Kit and ns.Kit.Hex(ns.Kit.C.TEXT_MUTED):sub(5)) or "858ca1"
 
 local function Clean(v)
     if v == nil or issecret(v) then return nil end

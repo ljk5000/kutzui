@@ -100,91 +100,73 @@ end
 local frame
 
 local function Build()
-    frame = CreateFrame("Frame", "KutzCopyChatFrame", UIParent)
-    frame.box, frame.edit, frame.plain = false, false, false     -- filled in below
-    frame:SetSize(660, 440)
+    local Kit = ns.Kit
+    local C = Kit.C
+    frame = Kit.CreateWindow({
+        name = "KutzCopyChatFrame", width = 660, height = 440,
+        title = "Copy chat", subtitle = "click inside or press Select all, then Ctrl+C",
+        footer = true,
+    })
+    frame:ClearAllPoints()
     frame:SetPoint("CENTER")
-    frame:SetFrameStrata("DIALOG")
-    frame:SetClampedToScreen(true)
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    frame.box, frame.edit, frame.plain = false, false, false     -- filled in below
 
-    local edge = frame:CreateTexture(nil, "BACKGROUND")
-    edge:SetColorTexture(0.17, 0.18, 0.24, 1)
-    edge:SetPoint("TOPLEFT", -1, 1); edge:SetPoint("BOTTOMRIGHT", 1, -1)
-    local bg = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
-    bg:SetColorTexture(0.045, 0.05, 0.07, 0.97)
-    bg:SetAllPoints()
+    frame.hint = Kit.Text(frame.body, Kit.SMALL, C.TEXT_SECONDARY, "LEFT")
+    frame.hint:SetPoint("TOPLEFT", 14, -10)
+    frame.hint:SetPoint("TOPRIGHT", -14, -10)
+    frame.hint:SetWordWrap(false)
 
-    frame.title = frame:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(frame.title, 14)
-    frame.title:SetTextColor(1, 0.82, 0)
-    frame.title:SetPoint("TOPLEFT", 14, -12)
+    -- Inset dark card around the scrollable text box
+    local inset = CreateFrame("Frame", nil, frame.body)
+    inset:SetPoint("TOPLEFT", 14, -30)
+    inset:SetPoint("BOTTOMRIGHT", -14, 10)
+    local ibg = Kit.Fill(inset, "BACKGROUND", C.BG_INPUT)
+    ibg:SetAllPoints()
+    Kit.Border(inset, C.BORDER_STRONG)
 
-    frame.hint = frame:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(frame.hint, 11)
-    frame.hint:SetTextColor(0.62, 0.65, 0.72)
-    frame.hint:SetPoint("TOPLEFT", 14, -34)
-    frame.hint:SetWidth(630)
-    frame.hint:SetJustifyH("LEFT")
+    local selectBtn = Kit.CreateButton(frame.footer, {
+        text = "Select all", width = 108, height = 26, variant = "primary", icon = "copy",
+        tooltip = "Highlights all captured lines so you can press Ctrl+C.",
+        onClick = function()
+            if frame.edit then frame.edit:SetFocus(); frame.edit:HighlightText() end
+        end,
+    })
+    selectBtn:SetPoint("LEFT", 14, 0)
 
-    local function Button(label, w, x, onClick)
-        local b = CreateFrame("Button", nil, frame)
-        b:SetSize(w, 24)
-        b:SetPoint("BOTTOMRIGHT", x, 12)
-        local e = b:CreateTexture(nil, "BACKGROUND"); e:SetColorTexture(0.17, 0.18, 0.24, 1); e:SetAllPoints()
-        local f = b:CreateTexture(nil, "BACKGROUND", nil, 1); f:SetColorTexture(0.11, 0.12, 0.16, 1)
-        f:SetPoint("TOPLEFT", 1, -1); f:SetPoint("BOTTOMRIGHT", -1, 1)
-        local hl = b:CreateTexture(nil, "HIGHLIGHT"); hl:SetColorTexture(1, 0.82, 0, 0.12); hl:SetAllPoints()
-        local t = b:CreateFontString(nil, "OVERLAY")
-        ns.StyleText(t, 12)
-        t:SetPoint("CENTER")
-        t:SetText(label)
-        if label == "Close" then
-            t:ClearAllPoints(); t:SetPoint("CENTER", 11, 0)
-            local icon = ns.CreateIcon(b, "x", 16)
-            icon:SetPoint("RIGHT", t, "LEFT", -6, 0)
-        end
-        b:SetScript("OnClick", onClick)
-        return b
-    end
-    Button("Close", 90, -14, function() frame:Hide() end)
-    Button("Select all", 100, -112, function()
-        if frame.edit then frame.edit:SetFocus(); frame.edit:HighlightText() end
-    end)
+    local closeBtn = Kit.CreateButton(frame.footer, {
+        text = "Close", width = 92, height = 26, icon = "x",
+        onClick = function() frame:Hide() end,
+    })
+    closeBtn:SetPoint("RIGHT", -14, 0)
 
     -- the text: Blizzard's scrolling edit box when this client has it, else a plain box with the last lines
-    local ok, box = pcall(CreateFrame, "Frame", nil, frame, "ScrollingEditBoxTemplate")
+    local ok, box = pcall(CreateFrame, "Frame", nil, inset, "ScrollingEditBoxTemplate")
     local scrollingEdit = ok and box and type(box.GetEditBox) == "function" and box:GetEditBox() or nil
     if scrollingEdit then
-        box:SetPoint("TOPLEFT", 14, -58)
-        box:SetPoint("BOTTOMRIGHT", -34, 46)
+        box:SetPoint("TOPLEFT", 8, -8)
+        box:SetPoint("BOTTOMRIGHT", -24, 8)
         frame.box = box
         frame.edit = scrollingEdit
-        local okBar, bar = pcall(CreateFrame, "EventFrame", nil, frame, "MinimalScrollBar")
+        local okBar, bar = pcall(CreateFrame, "EventFrame", nil, inset, "MinimalScrollBar")
         if okBar and bar and _G.ScrollUtil and box.ScrollBox then
-            bar:SetPoint("TOPLEFT", box, "TOPRIGHT", 8, 0)
-            bar:SetPoint("BOTTOMLEFT", box, "BOTTOMRIGHT", 8, 0)
+            bar:SetPoint("TOPLEFT", box, "TOPRIGHT", 6, 0)
+            bar:SetPoint("BOTTOMLEFT", box, "BOTTOMRIGHT", 6, 0)
             pcall(_G.ScrollUtil.RegisterScrollBoxWithScrollBar, box.ScrollBox, bar)
         end
     else
-        local eb = CreateFrame("EditBox", nil, frame)
+        local eb = CreateFrame("EditBox", nil, inset)
         eb:SetMultiLine(true)
-        eb:SetPoint("TOPLEFT", 14, -58)
-        eb:SetPoint("BOTTOMRIGHT", -14, 46)
+        eb:SetPoint("TOPLEFT", 8, -8)
+        eb:SetPoint("BOTTOMRIGHT", -8, 8)
         frame.edit = eb
         frame.plain = true
     end
     local eb = frame.edit
     eb:SetAutoFocus(false)
-    ns.StyleText(eb, 12, "")
-    eb:SetTextColor(0.9, 0.92, 0.96)
+    Kit.StyleText(eb, Kit.BODY, "")
+    eb:SetTextColor(C.TEXT_PRIMARY[1], C.TEXT_PRIMARY[2], C.TEXT_PRIMARY[3])
     eb:SetScript("OnEscapePressed", function() frame:Hide() end)
 
-    if _G.UISpecialFrames then table.insert(_G.UISpecialFrames, "KutzCopyChatFrame") end
     frame:Hide()
 end
 
@@ -237,18 +219,21 @@ end
 
 local buttons = {}
 local function MakeButton(cf)
+    local Kit = ns.Kit
+    local C = Kit.C
     local b = CreateFrame("Button", nil, cf)
-    b:SetSize(24, 24)
+    b:SetSize(22, 22)
     b:SetPoint("TOPRIGHT", cf, "TOPRIGHT", -2, -2)
     b:SetFrameStrata("HIGH")
-    local bg = b:CreateTexture(nil, "BACKGROUND"); bg:SetColorTexture(0, 0, 0, 0.55); bg:SetAllPoints()
-    local hl = b:CreateTexture(nil, "HIGHLIGHT"); hl:SetColorTexture(1, 0.82, 0, 0.18); hl:SetAllPoints()
-    local icon = ns.CreateIcon(b, "copy", 16)
+    local bg = Kit.Fill(b, "BACKGROUND", C.BG_WINDOW); bg:SetAllPoints()
+    Kit.Border(b, C.BORDER_STRONG)
+    local hl = Kit.Fill(b, "HIGHLIGHT", C.BG_ROW_HOVER); hl:SetAllPoints()
+    local icon = Kit.Icon(b, "copy", 13, C.TEXT_PRIMARY)
     icon:SetPoint("CENTER")
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOPRIGHT")
-        GameTooltip:SetText("Copy chat")
-        GameTooltip:AddLine("Open the text to select and copy it with Ctrl+C.", 0.75, 0.77, 0.82)
+        GameTooltip:SetText("Copy chat", C.ACCENT_GOLD[1], C.ACCENT_GOLD[2], C.ACCENT_GOLD[3])
+        GameTooltip:AddLine("Open the text to select and copy it with Ctrl+C.", C.TEXT_SECONDARY[1], C.TEXT_SECONDARY[2], C.TEXT_SECONDARY[3])
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)

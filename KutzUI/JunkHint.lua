@@ -55,7 +55,7 @@ local function Build(button)
     holder:EnableMouse(false)
     local function Edge(p1, p2, w, h)
         local t = holder:CreateTexture(nil, "OVERLAY")
-        t:SetColorTexture(1, 0.15, 0.15, 0.95)
+        t:SetColorTexture(0.95, 0.25, 0.25, 0.95)
         t:SetPoint(p1, holder, p1, 0, 0)
         t:SetPoint(p2, holder, p2, 0, 0)
         if w then t:SetWidth(w) end
@@ -65,6 +65,18 @@ local function Build(button)
     Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 2)
     Edge("TOPLEFT", "BOTTOMLEFT", 2, nil)
     Edge("TOPRIGHT", "BOTTOMRIGHT", 2, nil)
+
+    -- Tiny bottom-right corner "$" tag so junk markers don't rely on red colour alone
+    local tagBg = holder:CreateTexture(nil, "OVERLAY", nil, 1)
+    tagBg:SetSize(12, 12)
+    tagBg:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -1, 1)
+    tagBg:SetColorTexture(0.045, 0.05, 0.07, 0.90)
+    local tag = holder:CreateFontString(nil, "OVERLAY", nil, 2)
+    ns.StyleText(tag, 9, "OUTLINE")
+    tag:SetPoint("CENTER", tagBg, "CENTER", 0, 0)
+    tag:SetTextColor(1.00, 0.82, 0.00, 1)
+    tag:SetText("$")
+
     local entry = { holder = holder, shown = false }
     marks[button] = entry
     return entry

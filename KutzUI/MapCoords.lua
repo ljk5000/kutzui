@@ -97,19 +97,18 @@ end
 local function Build()
     local map = _G.WorldMapFrame
     if frame or not (map and map.ScrollContainer) then return end
+    local Kit = ns.Kit
+    local C = Kit.C
     frame = CreateFrame("Frame", "KutzMapCoords", map)
-    frame:SetSize(330, 18)
+    frame:SetSize(336, 22)
     frame:SetPoint("BOTTOM", map.ScrollContainer, "BOTTOM", 0, 6)
     frame:SetFrameLevel(map:GetFrameLevel() + 50)
     frame:EnableMouse(false)
-    frame.bg = frame:CreateTexture(nil, "BACKGROUND")
+    frame.bg = Kit.Fill(frame, "BACKGROUND", { C.BG_WINDOW[1], C.BG_WINDOW[2], C.BG_WINDOW[3], 0.85 })
     frame.bg:SetAllPoints()
-    frame.bg:SetColorTexture(0, 0, 0, 0.45)
-    frame.text = frame:CreateFontString(nil, "OVERLAY")
+    frame.border = Kit.Border(frame, C.BORDER_STRONG)
+    frame.text = Kit.Text(frame, Kit.BODY, C.TEXT_PRIMARY, "CENTER")
     frame.text:SetAllPoints()
-    frame.text:SetJustifyH("CENTER")
-    frame.text:SetTextColor(0.92, 0.94, 1)
-    ns.StyleText(frame.text, 12)
     frame:SetScript("OnUpdate", Update)
     ns.mapCoordsFrame = frame
 end

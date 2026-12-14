@@ -1,6 +1,8 @@
 -- A hover-only sound switch in the bottom-left corner. Only our button is touched.
 local ADDON_NAME, ns = ...
 ns.Module("mutebutton", function()
+local Kit = ns.Kit
+local C = Kit.C
 local CVAR = "Sound_EnableAllSound"
 local button = CreateFrame("Button", "KutzMuteButton", UIParent)
 button:SetSize(32, 32)
@@ -8,13 +10,11 @@ button:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 8, 8)
 button:SetHitRectInsets(-8, -8, -8, -8)
 button:SetFrameStrata("HIGH")
 button:EnableMouse(true)
-local edge = button:CreateTexture(nil, "BACKGROUND")
-edge:SetColorTexture(0.25, 0.28, 0.34, 0.9); edge:SetAllPoints()
-local background = button:CreateTexture(nil, "BORDER")
-background:SetColorTexture(0.045, 0.05, 0.07, 0.96)
-background:SetPoint("TOPLEFT", 1, -1); background:SetPoint("BOTTOMRIGHT", -1, 1)
-local highlight = button:CreateTexture(nil, "HIGHLIGHT")
-highlight:SetColorTexture(1, 0.82, 0, 0.12); highlight:SetAllPoints()
+local background = Kit.Fill(button, "BACKGROUND", C.BG_WINDOW)
+background:SetAllPoints()
+local border = Kit.Border(button, C.BORDER_STRONG)
+local highlight = Kit.Fill(button, "HIGHLIGHT", C.BG_ROW_HOVER)
+highlight:SetAllPoints()
 local icon = ns.CreateIcon(button, "volume-2", 20)
 icon:SetPoint("CENTER")
 -- Keep the small hit area active so entering it can reveal the otherwise invisible button.
@@ -27,24 +27,35 @@ local function SoundOn()
     if value == "0" then return false end
 end
 local hovered, soundOn = false, nil
+local function RestAlpha()
+    return (soundOn == false) and 0.35 or 0
+end
 local function Tooltip()
     GameTooltip:SetOwner(button, "ANCHOR_TOPRIGHT")
     GameTooltip:SetText(soundOn == nil and "Game sound unavailable" or soundOn and "Game sound on" or "Game sound muted")
     if soundOn ~= nil then
-        GameTooltip:AddLine(soundOn and "Click to mute WoW sound." or "Click to unmute WoW sound.", 0.75, 0.77, 0.82)
+        GameTooltip:AddLine(soundOn and "Click to mute WoW sound." or "Click to unmute WoW sound.", C.TEXT_SECONDARY[1], C.TEXT_SECONDARY[2], C.TEXT_SECONDARY[3])
     end
     GameTooltip:Show()
 end
 local function Update()
     soundOn = SoundOn()
     ns.SetIcon(icon, soundOn == false and "volume-x" or "volume-2")
-    if soundOn == nil then icon:SetVertexColor(0.45, 0.47, 0.52)
-    elseif soundOn then icon:SetVertexColor(0.86, 0.88, 0.93)
-    else icon:SetVertexColor(1, 0.82, 0) end
+    if soundOn == nil then
+        icon:SetVertexColor(C.TEXT_DISABLED[1], C.TEXT_DISABLED[2], C.TEXT_DISABLED[3])
+        Kit.SetBorderColor(border, C.BORDER_SUBTLE)
+    elseif soundOn then
+        icon:SetVertexColor(C.TEXT_PRIMARY[1], C.TEXT_PRIMARY[2], C.TEXT_PRIMARY[3])
+        Kit.SetBorderColor(border, C.BORDER_STRONG)
+    else
+        icon:SetVertexColor(C.ACCENT_GOLD[1], C.ACCENT_GOLD[2], C.ACCENT_GOLD[3])
+        Kit.SetBorderColor(border, C.BORDER_ACCENT)
+    end
+    button:SetAlpha(hovered and 1 or RestAlpha())
     if hovered then Tooltip() end
 end
 button:SetScript("OnEnter", function(self) hovered = true; Update(); self:SetAlpha(1) end)
-local function Leave(self) hovered = false; self:SetAlpha(0); GameTooltip:Hide() end
+local function Leave(self) hovered = false; self:SetAlpha(RestAlpha()); GameTooltip:Hide() end
 button:SetScript("OnLeave", Leave)
 button:SetScript("OnHide", Leave)
 button:SetScript("OnClick", function()
