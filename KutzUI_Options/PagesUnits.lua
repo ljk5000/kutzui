@@ -193,7 +193,11 @@ local function BuildFramesPage()
         "\"Arthas Menethil\" shows as \"Arthas\". One-word names are never changed. With KutzUI's own Player / Target bars on, those two frames decide their own names (Player: first name only, Target: the whole name).")
     p:Slider("Name text size (added to normal)", 0, 8,
         function() return ns.NameBonus() end,
-        function(v) M.DB.nameBonus = v end,
+        function(v)
+            M.DB.nameBonus = v
+            if ns.BarsApply then ns.BarsApply() end
+            if ns.RefreshNames then ns.RefreshNames() end
+        end,
         { wheel = 1, fmt = function(v) return "+" .. v end,
           tip = "How much bigger than Blizzard's size the names on the Player and Target frames are." })
 

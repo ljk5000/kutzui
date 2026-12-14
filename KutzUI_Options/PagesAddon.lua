@@ -52,8 +52,13 @@ local function BuildModulesPage()
     mem:SetWidth(p.colW)
     mem:SetWordWrap(true)
     p:Advance(90)
+    local lastMemUpdate
     p.refreshers[#p.refreshers + 1] = function()
-        UpdateAddOnMemoryUsage()
+        local now = GetTime()
+        if not lastMemUpdate or (now - lastMemUpdate) >= 5 then
+            lastMemUpdate = now
+            UpdateAddOnMemoryUsage()
+        end
         local lines = { string.format("Kutz UI right now: %.0f KB, plus %.0f KB for this settings window (it only loads while you use it).",
             GetAddOnMemoryUsage(M.ADDON_NAME), GetAddOnMemoryUsage("KutzUI_Options")) }
         local parts = {}
@@ -111,6 +116,7 @@ local function BuildProfilesPage()
     p:Advance(30)
 
     local rows, first = {}, 0                     -- first: how many profiles are scrolled past
+    local confirmDelete, confirmToken = nil, 0    -- keyed by profile name, never by recycled row slot
     local listBox = CreateFrame("Frame", nil, p.frame)
     listBox:SetSize(p.colW, 8 * 28)
     listBox:SetPoint("TOPLEFT", p:X(), p:Y())
@@ -154,15 +160,22 @@ local function BuildProfilesPage()
         M.Tip(row.char, "Use this profile on this character: it is loaded when the character logs in. Click again to stop; the character then uses whichever profile is active.")
         row.del = M.Btn(row, "Del", 40, 20, function()
             if not row.name then return end
-            if row.sure then
+            if confirmDelete == row.name then
+                confirmDelete = nil
                 ns.ProfileDelete(row.name)
-                row.sure = nil
                 Say("Deleted.")
                 p:Refresh()
             else
-                row.sure = true
-                row.del.text:SetText("Sure?")
-                C_Timer.After(3, function() row.sure = nil; row.del.text:SetText("Del") end)
+                confirmDelete = row.name
+                confirmToken = confirmToken + 1
+                local tok = confirmToken
+                p:Refresh()
+                C_Timer.After(3, function()
+                    if confirmToken == tok then
+                        confirmDelete = nil
+                        p:Refresh()
+                    end
+                end)
             end
         end)
         row.del:SetPoint("RIGHT", row, "RIGHT", -4, 0)
@@ -191,6 +204,9 @@ local function BuildProfilesPage()
                 if name == ns.ProfileActive() then tags[#tags + 1] = "active" end
                 if name == ns.ProfileAssigned() then tags[#tags + 1] = "this character" end
                 row.text:SetText(name .. (#tags > 0 and ("  (" .. table.concat(tags, ", ") .. ")") or ""))
+                row.del.text:SetText(confirmDelete == name and "Sure?" or "Del")
+            else
+                row.del.text:SetText("Del")
             end
         end
     end

@@ -264,7 +264,13 @@ local function BuildDamageMeterPage()
     p:Section("What to show")
     p:Cycler("On screen", ns.DM_MODES,
         function() return ns.DMMode() end,
-        function(k) if k == "meter" and not (ns.DMEnabled() and ns.DMAvailable()) then return end ns.SetDMMode(k) end,
+        function(k)
+            if k == "meter" and not (ns.DMEnabled() and ns.DMAvailable()) then
+                ns.SetDMMode(ns.DMMode() == "log" and "both" or "log")
+                return
+            end
+            ns.SetDMMode(k)
+        end,
         { tip = "Both windows, only your combat log, or only the damage meter. 'Damage meter only' needs the meter to be on and available, so you can never lose both." })
     p:Check("Show a small Log / Meter switch button",
         function() return ns.DMButtonEnabled() end,
@@ -423,7 +429,7 @@ local function BuildMorePage()
             function(v) ns.SetTTOption("ttScale", v) end,
             { wheel = 5, fmt = function(v) return v .. "%" end, tip = "Makes tooltips bigger or smaller." })
         p:Buttons({ { text = "Reset tooltip tweaks", w = 170, click = function() ns.ResetTTSettings() end,
-            tip = "Health bar hidden, normal size." } })
+            tip = "Health bar shown, normal size, and all tooltip options back to defaults." } })
     else
         p:Section("Tooltip tweaks")
         p:Note("The tooltip tweaks module is switched off (UI features tab).", 2)

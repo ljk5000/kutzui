@@ -682,9 +682,13 @@ local pages, tabButtons, tabKeys = {}, {}, {}
 local builders = {}            -- page key -> function that builds it (each page is built the first time it is opened)
 local currentTab
 
--- which module a page belongs to (its sidebar label dims when that module is switched off)
-local TAB_MODULE = { frames = "frames", cast = "castbars", combat = "combatlog", chat = "chat",
-    windows = "windows", actionbars = "actionbars", minimap = "minimap", damagemeter = "damagemeter", fps = "fpsreadout", tooltipplace = "movers", convenience = "convenience", nameplates = "nameplates", party = "partytargets" }
+-- which module(s) a page belongs to (its sidebar label dims when all of them are switched off)
+local TAB_MODULE = {
+    frames = "frames", cast = "castbars", fonts = "fonts", combat = "combatlog", chat = "chat",
+    windows = "windows", actionbars = "actionbars", minimap = "minimap", damagemeter = "damagemeter",
+    fps = "fpsreadout", tooltipplace = "movers", more = { "tooltip", "movers", "itemlevel", "junkhint" },
+    convenience = "convenience", nameplates = "nameplates", party = { "partytargets", "frames" },
+}
 local TAB_ICONS = {
     package = "package", profiles = "user-round", modules = "sliders-horizontal",
     frames = "user-round", cast = "wand-sparkles", party = "users", nameplates = "panel-top",
@@ -694,11 +698,22 @@ local TAB_ICONS = {
     convenience = "sparkles", gamesettings = "settings-2", gamesettings2 = "volume-2",
 }
 
+local function TabModuleEnabled(mod)
+    if not mod then return true end
+    if type(mod) == "table" then
+        for i = 1, #mod do
+            if ns.Enabled(mod[i]) then return true end
+        end
+        return false
+    end
+    return ns.Enabled(mod)
+end
+
 local function TabTextColor(key, on)
     local b = tabButtons[key]
     if not b then return end
     local mod = TAB_MODULE[key]
-    local color = on and GOLD or (mod and not ns.Enabled(mod) and DIM) or NAV
+    local color = on and GOLD or (mod and not TabModuleEnabled(mod) and DIM) or NAV
     b.text:SetTextColor(color[1], color[2], color[3])
     if b.icon then b.icon:SetVertexColor(color[1], color[2], color[3]) end
 end

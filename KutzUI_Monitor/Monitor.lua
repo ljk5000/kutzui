@@ -163,26 +163,41 @@ local function Record(msg)
     rec.combat = InCombatLockdown() and true or false
 end
 
-local original
-local inHandler = false
+-- Keep every wrapped error handler in a stack (oldest at [1], newest at [#chain]).
+-- If another addon (e.g. BugGrabber) wraps our Handler and later InstallHandler()
+-- wraps it again, a re-entrant call back into Handler steps down the chain instead
+-- of dropping Blizzard's original handler.
+local chain = {}
+local seen = {}
+local depth = 0
 local function Handler(msg)
-    if inHandler then return end                    -- another handler chained back to us: do not loop
-    inHandler = true
-    pcall(Record, msg)
-    local ret
-    if original then
-        local ok, r = pcall(original, msg)          -- Blizzard's / BugSack's own handling goes on as before
-        if ok then ret = r end
+    if depth == 0 then
+        pcall(Record, msg)
+        local n = #chain
+        if n == 0 then return end
+        depth = n
+        local ok, ret = pcall(chain[n], msg)
+        depth = 0
+        if ok then return ret end
+        return
     end
-    inHandler = false
-    return ret
+    local nextIdx = depth - 1
+    if nextIdx < 1 then return end                  -- already at the bottom of the chain: do not loop
+    local prevDepth = depth
+    depth = nextIdx
+    local ok, ret = pcall(chain[nextIdx], msg)
+    depth = prevDepth
+    if ok then return ret end
 end
 
 local function InstallHandler()
     if not (_G.geterrorhandler and _G.seterrorhandler) then return end
     local now = geterrorhandler()
     if now == Handler then return end
-    original = now
+    if type(now) == "function" and not seen[now] then
+        seen[now] = true
+        chain[#chain + 1] = now
+    end
     seterrorhandler(Handler)
 end
 InstallHandler()

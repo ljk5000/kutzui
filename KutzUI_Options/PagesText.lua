@@ -66,7 +66,11 @@ local function BuildCombatPage()
     p:Section("Look")
     p:Slider("Font size", 8, 28,
         function() return M.DB.clogFontSize or CurrentCombatLogSize() end,
-        function(v) M.DB.clogFontSize = v end,
+        function(v)
+            M.DB.clogFontSize = v
+            if ns.KLRedraw then ns.KLRedraw() end
+            if ns.RefreshChatLook then ns.RefreshChatLook() end
+        end,
         { wheel = 1, tip = "Size of the text in the combat log window." })
     p:Slider("Text opacity", 20, 100,
         function() return math.floor(((M.DB.clogTextAlpha or 0.65) * 100) + 0.5) end,
