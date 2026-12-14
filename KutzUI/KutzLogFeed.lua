@@ -190,10 +190,23 @@ end
 ---------------------------------------------------------------------------
 local registered = {}
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "UNIT_COMBAT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_HEALTH", "PLAYER_TARGET_CHANGED", "PLAYER_DEAD" }) do
-    local ok, res = pcall(ev.RegisterEvent, ev, e)
-    registered[e] = ok and res ~= false
+local listening = false
+
+local function RegisterUnit(event, u1, u2, u3)
+    local ok, res
+    if ev.RegisterUnitEvent then
+        ok, res = pcall(ev.RegisterUnitEvent, ev, event, u1, u2, u3)
+    else
+        ok, res = pcall(ev.RegisterEvent, ev, event)
+    end
+    registered[event] = ok and res ~= false
 end
+
+local function RegisterGlobal(event)
+    local ok, res = pcall(ev.RegisterEvent, ev, event)
+    registered[event] = ok and res ~= false
+end
+
 ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
     if not ns.KLCollecting() then return end
     if event == "UNIT_COMBAT" then
@@ -209,6 +222,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
         Add({ dir = "in", kind = "death", who = "You", r = r, g = g, b = b, what = "die" })
     end
 end)
+
 local function Handler(event, ...)                     -- (for the offline tests)
     local f = ev:GetScript("OnEvent")
     if f then f(ev, event, ...) end
@@ -219,6 +233,24 @@ ns.KLHandle = Handler
 function ns.KLCollecting()
     return ns.CLView and ns.CLView() == "kutz"
 end
+
+local function SyncFeed()
+    local want = ns.KLCollecting() and true or false
+    if want == listening then return end
+    listening = want
+    if want then
+        RegisterUnit("UNIT_COMBAT", "player", "target", "pet")
+        RegisterUnit("UNIT_SPELLCAST_SUCCEEDED", "player", "pet")
+        RegisterUnit("UNIT_HEALTH", "target")
+        RegisterGlobal("PLAYER_TARGET_CHANGED")
+        RegisterGlobal("PLAYER_DEAD")
+    else
+        ev:UnregisterAllEvents()
+        for k in pairs(registered) do registered[k] = nil end
+    end
+end
+ns.SyncKutzLogFeed = SyncFeed
+SyncFeed()
 
 ns.RegisterDebug(function()
     local parts = {}

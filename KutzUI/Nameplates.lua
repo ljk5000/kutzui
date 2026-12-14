@@ -39,13 +39,16 @@ function ns.NPOption(name)
     return v
 end
 
+local Tick
 function ns.SetNPOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
+    if Tick then pcall(Tick) end
 end
 
 function ns.ResetNPSettings()
     if not KutzUIDB then return end
     for name in pairs(DEFAULTS) do KutzUIDB[name] = nil end
+    if Tick then pcall(Tick) end
 end
 
 local Present = ns.Present
@@ -98,6 +101,7 @@ local function Build(bar)
 end
 
 local function FmtPct(fs, pct) fs:SetFormattedText("%.0f%%", pct) end
+local function SetTargetGlow(glow, unit) glow:SetAlphaFromBoolean(UnitIsUnit(unit, "target"), 1, 0) end
 
 -- Write the unit's name over Blizzard's (hidden) one with no width limit, same place, font and colour.
 local function ShowFullName(e, uf)
@@ -129,9 +133,9 @@ local function ShowFullName(e, uf)
     local okC, r, g, b = pcall(theirs.GetTextColor, theirs)
     if okC then pcall(mine.SetTextColor, mine, r, g, b) end
 
-    theirs:SetAlpha(0)
+    if theirs:GetAlpha() ~= 0 then theirs:SetAlpha(0) end
     e.hidTheirs = true
-    e.nameHolder:Show()
+    if not e.nameHolder:IsShown() then e.nameHolder:Show() end
 end
 
 local function RestoreName(e, uf)
@@ -167,40 +171,65 @@ local function UpdatePlate(plate)
 
     if ns.NPOption("npTargetGlow") then
         e.glow:Show()
-        if not pcall(function() e.glow:SetAlphaFromBoolean(UnitIsUnit(unit, "target"), 1, 0) end) then e.glow:SetAlpha(0) end
+        if not pcall(SetTargetGlow, e.glow, unit) then e.glow:SetAlpha(0) end
     else
         e.glow:Hide()
     end
 end
 
-local function Tick()
-    if not (_G.C_NamePlate and C_NamePlate.GetNamePlates) then return end
-    for _, plate in ipairs(C_NamePlate.GetNamePlates() or {}) do
-        pcall(UpdatePlate, plate)
+Tick = function()
+    if not (_G.C_NamePlate and C_NamePlate.GetNamePlates) then
+        ns.Ticker.Remove("nameplates")
+        return
+    end
+    local plates = C_NamePlate.GetNamePlates()
+    if not plates or #plates == 0 then
+        ns.Ticker.Remove("nameplates")
+        return
+    end
+    for i = 1, #plates do
+        pcall(UpdatePlate, plates[i])
     end
 end
 ns.NPTick = Tick
 
-local acc = 0
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+ev:RegisterEvent("UNIT_HEALTH")
 ev:RegisterEvent("PLAYER_TARGET_CHANGED")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:SetScript("OnEvent", function(_, event, unit)
-    if event == "NAME_PLATE_UNIT_ADDED" and type(unit) == "string" and _G.C_NamePlate then
-        local plate = C_NamePlate.GetNamePlateForUnit(unit)
-        if plate then pcall(UpdatePlate, plate) end
-    else
-        acc = 1                                             -- target changed: refresh on the next frame
-    end
-end)
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.15 then return end
-    acc = 0
-    local ok, err = pcall(Tick)
-    if not ok and not ns.nameplatesErrored then
-        ns.nameplatesErrored = true
-        ns.Print("nameplates error (please report): " .. tostring(err))
+    if event == "NAME_PLATE_UNIT_ADDED" then
+        if type(unit) == "string" and _G.C_NamePlate then
+            local plate = C_NamePlate.GetNamePlateForUnit(unit)
+            if plate then pcall(UpdatePlate, plate) end
+        end
+        ns.Ticker.Add("nameplates", 0.25, Tick)
+    elseif event == "NAME_PLATE_UNIT_REMOVED" then
+        if not (_G.C_NamePlate and C_NamePlate.GetNamePlates) then
+            ns.Ticker.Remove("nameplates")
+            return
+        end
+        local plates = C_NamePlate.GetNamePlates()
+        if not plates or #plates == 0 then
+            ns.Ticker.Remove("nameplates")
+        end
+    elseif event == "UNIT_HEALTH" then
+        if type(unit) == "string" and unit:byte(1) == 110 and unit:find("^nameplate") and _G.C_NamePlate then
+            local plate = C_NamePlate.GetNamePlateForUnit(unit)
+            if plate then pcall(UpdatePlate, plate) end
+        end
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        if ns.Ticker.Has("nameplates") then
+            pcall(Tick)
+        end
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        pcall(Tick)
+        if _G.C_NamePlate and C_NamePlate.GetNamePlates then
+            local plates = C_NamePlate.GetNamePlates()
+            if plates and #plates > 0 then ns.Ticker.Add("nameplates", 0.25, Tick) end
+        end
     end
 end)
 

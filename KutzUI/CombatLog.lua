@@ -219,6 +219,7 @@ end
 -- the menu calls this when you change opacity / button position, so it shows at once
 function ns.RestyleCombatLog()
     if not InCombatLockdown() then pcall(Style) end
+    if ns.KLPlace then pcall(ns.KLPlace) end
 end
 
 -- Fast poller: Blizzard re-shows the text box whenever chat is opened or faded.

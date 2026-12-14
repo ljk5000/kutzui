@@ -151,7 +151,10 @@ local function LayoutRows()
             r:SetPoint("TOPLEFT", win, "TOPLEFT", PAD, -(HEADER + (i - 1) * (rh + 1)))
             r:SetPoint("TOPRIGHT", win, "TOPRIGHT", -PAD, -(HEADER + (i - 1) * (rh + 1)))
             r:SetHeight(rh)
-            for _, fs in ipairs({ r.time, r.who, r.amount, r.what }) do ns.StyleText(fs, size) end
+            ns.StyleText(r.time, size)
+            ns.StyleText(r.who, size)
+            ns.StyleText(r.amount, size)
+            ns.StyleText(r.what, size)
             r.time:ClearAllPoints(); r.time:SetPoint("LEFT", r, "LEFT", 2, 0); r.time:SetWidth(timeW)
             r.icon:ClearAllPoints(); r.icon:SetPoint("LEFT", r, "LEFT", timeW + 2, 0); r.icon:SetSize(rh - 2, rh - 2)
             r.what:ClearAllPoints(); r.what:SetPoint("RIGHT", r, "RIGHT", -2, 0); r.what:SetWidth(whatW)
@@ -164,6 +167,7 @@ local function LayoutRows()
             r:Hide()
         end
     end
+    if win.msg then ns.StyleText(win.msg, size) end
     state.size, state.w, state.h = size, w, win:GetHeight()
 end
 
@@ -186,8 +190,14 @@ end
 
 local function Message(text)
     for i = 1, state.rowCount do Clear(rows[i]) end
-    local r = rows[1]
-    if r then r.who:SetText(text); r.who:SetTextColor(0.75, 0.75, 0.75) end
+    if win and win.msg then
+        win.msg:SetText(text or "")
+        win.msg:Show()
+    end
+end
+
+local function HideMessage()
+    if win and win.msg and win.msg:IsShown() then win.msg:Hide() end
 end
 
 ---------------------------------------------------------------------------
@@ -217,6 +227,7 @@ local function DrawLog()
         Message("Nothing yet. Fight something: your casts, hits on you, your target and your pet show here.")
         return
     end
+    HideMessage()
     for k = 1, n do
         local r = rows[k]
         Clear(r)
@@ -266,6 +277,7 @@ local function DrawMeter(tab)
         return
     end
     local sources = session.combatSources
+    HideMessage()
     local n = state.rowCount
     state.offset = math.max(0, math.min(state.offset, #sources - n))
     for k = 1, n do
@@ -279,7 +291,7 @@ local function DrawMeter(tab)
             r.time:SetTextColor(0.75, 0.75, 0.75)
             if Plain(src.classFilename) and src.classFilename ~= "" then Icon(r, nil, "classicon-" .. string.lower(src.classFilename)) end
             SetAny(r.who, src.name)
-            if src.isLocalPlayer then r.who:SetTextColor(1, 0.95, 0.6) end
+            if Plain(src.isLocalPlayer) and src.isLocalPlayer then r.who:SetTextColor(1, 0.95, 0.6) end
             if tab == "deaths" then
                 r.bar:SetMinMaxValues(0, 1); r.bar:SetValue(1)
                 r.bar:SetStatusBarColor(cr, cg, cb, 0.35)
@@ -323,6 +335,7 @@ local function DrawSpells(d)
         return
     end
     local spells = src.combatSpells
+    HideMessage()
     local n = state.rowCount
     state.offset = math.max(0, math.min(state.offset, #spells - n))
     for k = 1, n do
@@ -363,6 +376,7 @@ local function DrawRecap(d)
         if Plain(e.timestamp) and type(e.timestamp) == "number" and e.timestamp > last then last = e.timestamp end
     end
     local list = {}                                      -- Blizzard gives the killing blow first: oldest at the top here
+    HideMessage()
     for i = #events, 1, -1 do list[#list + 1] = events[i] end
     local n = state.rowCount
     state.offset = math.max(0, math.min(state.offset, #list - n))
@@ -377,12 +391,12 @@ local function DrawRecap(d)
             r.time:SetTextColor(1, 0.42, 0.42)
             local id = e.spellId
             local name = e.spellName
-            if e.event == "SWING_DAMAGE" then name = _G.ACTION_SWING or "Melee"; id = nil end
+            if Plain(e.event) and e.event == "SWING_DAMAGE" then name = _G.ACTION_SWING or "Melee"; id = nil end
             if Plain(id) and type(id) == "number" then
                 Icon(r, SpellIcon(id))
                 r.spellID = id
             end
-            local caster = (not e.hideCaster) and e.sourceName or nil
+            local caster = (not (Plain(e.hideCaster) and e.hideCaster)) and e.sourceName or nil
             if Plain(name) and Plain(caster) and type(name) == "string" and type(caster) == "string" then
                 r.who:SetText(name .. "  |cffaaaaaa" .. caster .. "|r")
             else
@@ -486,6 +500,15 @@ local function Build()
     ns.StyleText(win.title, 11)
     win.title:SetTextColor(0.85, 0.85, 0.85)
     win.title:SetPoint("BOTTOMLEFT", win, "TOPLEFT", PAD, 2)
+    win.msg = win:CreateFontString(nil, "OVERLAY")
+    ns.StyleText(win.msg, FontSize())
+    win.msg:SetTextColor(0.75, 0.75, 0.75)
+    win.msg:SetJustifyH("LEFT")
+    win.msg:SetJustifyV("TOP")
+    win.msg:SetWordWrap(true)
+    win.msg:SetPoint("TOPLEFT", win, "TOPLEFT", PAD + 4, -(HEADER + 4))
+    win.msg:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -(PAD + 4), PAD)
+    win.msg:Hide()
     win:SetScript("OnMouseWheel", function(_, delta)
         if Tab() == "log" and not state.detail then
             state.offset = math.max(0, state.offset + delta * 3)      -- wheel up = older lines
@@ -528,8 +551,13 @@ local function Place()
             win:SetFrameStrata(cl:GetFrameStrata() or "MEDIUM")
             win:SetFrameLevel((cl:GetFrameLevel() or 1) + 20)
         end
+        local textAlpha = (KutzUIDB and KutzUIDB.clogTextAlpha) or 0.65
         local bga = (KutzUIDB and KutzUIDB.clogBgAlpha) or 0.20
-        win.bg:SetColorTexture(0, 0, 0, math.max(bga, 0.25))
+        if win.lastTA ~= textAlpha or win.lastBGA ~= bga then
+            win.lastTA, win.lastBGA = textAlpha, bga
+            win:SetAlpha(textAlpha)
+            win.bg:SetColorTexture(0, 0, 0, math.min(1, math.max(bga, 0.25) / math.max(textAlpha, 0.05)))
+        end
         if not win:IsShown() then win:Show(); state.dirty = true end
     elseif win:IsShown() then
         win:Hide()
@@ -549,27 +577,42 @@ ns.KLOnLine(function()
     end
 end)
 
-local acc, meterAcc = 0, 0
+local meterAcc = 0
+local listening = false
 local ticker = CreateFrame("Frame")
-ticker:RegisterEvent("DAMAGE_METER_COMBAT_SESSION_UPDATED")
-ticker:RegisterEvent("DAMAGE_METER_CURRENT_SESSION_UPDATED")
-ticker:RegisterEvent("DAMAGE_METER_RESET")
 ticker:SetScript("OnEvent", function() if Tab() ~= "log" or state.detail then state.dirty = true end end)
-ticker:SetScript("OnUpdate", function(_, elapsed)
-    acc, meterAcc = acc + elapsed, meterAcc + elapsed
-    if acc < 0.2 then return end
-    acc = 0
-    local ok, err = pcall(function()
-        Place()
-        if win and win:IsShown() then
-            if meterAcc >= 1 and Tab() ~= "log" then meterAcc = 0; state.dirty = true end  -- numbers keep growing in a fight
-            if state.dirty then ns.KLRedraw() end
-        end
-    end)
-    if not ok and not ns.kutzLogErrored then
-        ns.kutzLogErrored = true
-        ns.Print("KutzUI log error (please report): " .. tostring(err))
+
+local function KutzLogTick(dt)
+    meterAcc = meterAcc + (dt or 0.2)
+    Place()
+    if win and win:IsShown() then
+        if meterAcc >= 1 and Tab() ~= "log" then meterAcc = 0; state.dirty = true end  -- numbers keep growing in a fight
+        if state.dirty then ns.KLRedraw() end
     end
+end
+
+local function SyncLog()
+    local want = (ns.CLView and ns.CLView() == "kutz") and true or false
+    if want ~= listening then
+        listening = want
+        if want then
+            ticker:RegisterEvent("DAMAGE_METER_COMBAT_SESSION_UPDATED")
+            ticker:RegisterEvent("DAMAGE_METER_CURRENT_SESSION_UPDATED")
+            ticker:RegisterEvent("DAMAGE_METER_RESET")
+            ns.Ticker.Add("kutzlog", 0.2, KutzLogTick)
+        else
+            ticker:UnregisterAllEvents()
+            ns.Ticker.Remove("kutzlog")
+        end
+    end
+    Place()
+end
+ns.SyncKutzLog = SyncLog
+SyncLog()
+
+ns.OnFontChanged(function()
+    state.size = nil
+    if win and win:IsShown() then ns.KLRedraw() end
 end)
 
 ns.RegisterDebug(function()
