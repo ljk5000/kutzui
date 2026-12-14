@@ -111,10 +111,15 @@ local function CreateToT()
     f:RegisterForClicks("AnyUp")
     f:EnableMouse(true)
 
-    -- no background texture on purpose: only the filled part of the bar shows
+    f.bg = f:CreateTexture(nil, "BACKGROUND")
+    f.bg:SetAllPoints()
+    f.bg:SetColorTexture(0, 0, 0, 0.65)
+    f.border = ns.Kit.Border(f, { 0.08, 0.09, 0.12, 0.95 })
+
     f.health = CreateFrame("StatusBar", nil, f)
     f.health:SetStatusBarTexture(BAR_TEXTURE)
-    f.health:SetAllPoints()
+    f.health:SetPoint("TOPLEFT", 1, -1)
+    f.health:SetPoint("BOTTOMRIGHT", -1, 1)
 
     f.text = ns.MakeOverlay(f.health, 12)
     f.text.left:SetWidth(TOT_W - 54)    -- leave room for the percent on the right
@@ -255,8 +260,10 @@ local function ApplyShape(b)
             b.maskOn, b.maskedFill = false, false
             if b.safeMasked then b.safe:RemoveMaskTexture(b.mask); b.safeMasked = false end
         end
+        if b.border then ns.Kit.ShowBorder(b.border, true) end
         return
     end
+    if b.border then ns.Kit.ShowBorder(b.border, false) end
     if not b.mask then
         b.mask = b:CreateMaskTexture()
         b.mask:SetAllPoints(b)
@@ -296,6 +303,7 @@ local function CreateCastBar(unit, label)
     b.bg = b:CreateTexture(nil, "BACKGROUND")
     b.bg:SetAllPoints()
     b.bg:SetColorTexture(0, 0, 0, 0.7)
+    b.border = ns.Kit.Border(b, { 0.08, 0.09, 0.12, 0.95 }, "BORDER")
 
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetSize(CAST_HEIGHT - 2, CAST_HEIGHT - 2)
@@ -378,10 +386,11 @@ local function LayoutCast(b)
     local nameW
     local timeW = (TimeMode() == "total") and 70 or 36            -- "1.2 / 2.5" needs more room than "1.2"
     if pos == "left" then
-        -- outside the bar, left of the icon (and of the shield badge when there is no icon)
-        b.time:SetPoint("RIGHT", b, "LEFT", showIcon and -4 or -18, 0)
+        -- outside the bar, left of the icon (only leave shield room on target bar without icon)
+        local needShieldRoom = (not showIcon) and b.unit ~= "player" and not (DB and DB.castShield == false)
+        b.time:SetPoint("RIGHT", b, "LEFT", needShieldRoom and -18 or -4, 0)
         b.time:SetJustifyH("RIGHT")
-        nameW = 0                                                   -- no width limit: the whole name, no "..."
+        nameW = barW - 10
     elseif timeRight then
         b.time:SetPoint("RIGHT", b.bar, "RIGHT", -5, 0)
         b.time:SetJustifyH("RIGHT")
@@ -399,14 +408,9 @@ local function LayoutCast(b)
     else
         b.shield:SetPoint("RIGHT", b, "LEFT", -2, 0)
     end
-    if pos == "left" then
-        b.spell:SetWidth(0)                                         -- 0 = as wide as the text; may run past the bar's end
-        b.spell:Show()
-    else
-        nameW = math.floor(nameW)
-        b.spell:SetWidth(math.max(nameW, 1))
-        b.spell:SetShown(nameW >= 30)
-    end
+    nameW = math.floor(nameW)
+    b.spell:SetWidth(math.max(nameW, 1))
+    b.spell:SetShown(nameW >= (pos == "left" and 20 or 30))
 end
 
 -- Called whenever the spell name changes. The time stays in the middle of the bar

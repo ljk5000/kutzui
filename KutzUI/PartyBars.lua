@@ -30,11 +30,20 @@ ns.Module("frames", function()
 local issecret = issecretvalue or function() return false end
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
+local function TexturePath(key)
+    local list = ns.TEXTURES
+    if type(list) == "table" then
+        for i = 1, #list do if list[i].key == key then return list[i].path end end
+    end
+    return FLAT
+end
+local BAR_TEX = TexturePath("kutz_gradient")
+local DEFICIT = { 0.08, 0.09, 0.12, 0.92 }
 local SLOTS = 4
-local NAME_SIZE, NUM_SIZE, POWER_SIZE = 10, 10, 9
+local NAME_SIZE, NUM_SIZE, POWER_SIZE = 10, 10, 8
 local WRAP_AT = 15                                               -- the name wraps onto a second line after this many characters
-local NAME_H, HEALTH_H, POWER_H = 22, 11, 7                      -- two name lines
-local FRAME_H = 1 + NAME_H + 1 + HEALTH_H + 1 + POWER_H + 1      -- 44: as tall as Blizzard's frame, above its buff row
+local NAME_H, HEALTH_H, POWER_H = 20, 12, 10                     -- power bar fits 8pt text with no overflow
+local FRAME_H = 1 + NAME_H + 1 + HEALTH_H + 1 + POWER_H + 1      -- 46: above Blizzard's buff row
 local LEFT_X, TOP_Y = 46, 0                                      -- just right of the portrait (Blizzard's name starts at 46)
 local BORDER_OUT = 3
 
@@ -133,18 +142,18 @@ local function Create(i, member)
     f.role:Hide()
 
     f.health = CreateFrame("StatusBar", nil, inner)
-    f.health:SetStatusBarTexture(FLAT)
+    f.health:SetStatusBarTexture(BAR_TEX)
     f.health:SetMinMaxValues(0, 1); f.health:SetValue(1)
     f.health.bg = f.health:CreateTexture(nil, "BACKGROUND")
     f.health.bg:SetAllPoints()
-    f.health.bg:SetColorTexture(0.15, 0.15, 0.15, 0.8)
+    f.health.bg:SetColorTexture(DEFICIT[1], DEFICIT[2], DEFICIT[3], DEFICIT[4])
 
     f.power = CreateFrame("StatusBar", nil, inner)
-    f.power:SetStatusBarTexture(FLAT)
+    f.power:SetStatusBarTexture(BAR_TEX)
     f.power:SetMinMaxValues(0, 1); f.power:SetValue(0)
     f.power.bg = f.power:CreateTexture(nil, "BACKGROUND")
     f.power.bg:SetAllPoints()
-    f.power.bg:SetColorTexture(0.15, 0.15, 0.15, 0.8)
+    f.power.bg:SetColorTexture(DEFICIT[1], DEFICIT[2], DEFICIT[3], DEFICIT[4])
 
     local hold = CreateFrame("Frame", nil, f.health)
     hold:SetAllPoints()

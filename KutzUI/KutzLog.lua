@@ -26,8 +26,10 @@ ns.Module("combatlog", function()
 
 local issecret = issecretvalue or function() return false end
 local function Plain(v) return v ~= nil and not issecret(v) end
+local Kit = ns.Kit
+local C = Kit.C
 local TEX = "Interface\\Buttons\\WHITE8X8"
-local HEADER = 20
+local HEADER = 24
 local PAD = 4
 
 local DIR = {
@@ -40,11 +42,11 @@ local DIR = {
 ns.KL_DIR = DIR
 
 local TABS = {
-    { key = "log",     text = "Log" },
-    { key = "damage",  text = "Damage" },
-    { key = "healing", text = "Healing" },
-    { key = "taken",   text = "Taken" },
-    { key = "deaths",  text = "Deaths" },
+    { key = "log",     text = "Log",     short = "Log" },
+    { key = "damage",  text = "Damage",  short = "Dmg" },
+    { key = "healing", text = "Healing", short = "Heal" },
+    { key = "taken",   text = "Taken",   short = "Tkn" },
+    { key = "deaths",  text = "Deaths",  short = "Die" },
 }
 
 local function DB() return KutzUIDB or {} end
@@ -100,6 +102,8 @@ end
 local function MakeRow(i)
     local r = CreateFrame("Button", nil, win)
     r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    local hl = Kit.Fill(r, "HIGHLIGHT", C.BG_ROW_HOVER)
+    hl:SetAllPoints()
     r.bar = CreateFrame("StatusBar", nil, r)
     r.bar:SetAllPoints()
     r.bar:SetStatusBarTexture(TEX)
@@ -205,7 +209,7 @@ end
 ---------------------------------------------------------------------------
 local function FillLogRow(r, line)
     local d = DIR[line.dir] or DIR.info
-    r.time:SetText(date("%H:%M:%S", line.t) .. d[1])
+    r.time:SetText((_G.date and date("%H:%M:%S", line.t) or "00:00:00") .. d[1])
     r.time:SetTextColor(d[2], d[3], d[4])
     r.bar:SetMinMaxValues(0, 1); r.bar:SetValue(1)
     r.bar:SetStatusBarColor(d[2], d[3], d[4], 0.10)
@@ -426,33 +430,69 @@ end
 -- Header
 ---------------------------------------------------------------------------
 local function TabColor(b, on)
-    if on then b.text:SetTextColor(1, 0.82, 0.3) else b.text:SetTextColor(0.7, 0.7, 0.7) end
+    local tc = on and C.ACCENT_GOLD or C.TEXT_SECONDARY
+    b.text:SetTextColor(tc[1], tc[2], tc[3], 1)
+    if b.under then b.under:SetShown(on) end
+end
+
+local function LayoutHeader()
+    if not win then return end
+    local w = win:GetWidth() or 300
+    local narrow = w < 290
+    local detail = state.detail ~= nil
+    local x = PAD
+    for i, b in ipairs(tabButtons) do
+        local def = TABS[i]
+        local label = narrow and def.short or def.text
+        local bw = narrow and (6 + #label * 6) or (10 + #label * 7)
+        b.text:SetText(label)
+        b:SetSize(bw, HEADER - 2)
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", win, "TOPLEFT", x, -1)
+        b:SetShown(not detail)
+        x = x + bw + (narrow and 1 or 2)
+    end
+    win.clear.text:SetText(narrow and "Clr" or "Clear")
+    win.clear:SetWidth(narrow and 28 or 40)
+    win.session:SetWidth(narrow and 28 or 34)
+    if detail then
+        win.back:Show()
+        win.title:Show()
+        local rightRef = (Tab() == "log") and win.clear or win.session
+        win.title:ClearAllPoints()
+        win.title:SetPoint("LEFT", win.back, "RIGHT", 6, 0)
+        win.title:SetPoint("RIGHT", rightRef, "LEFT", -6, 0)
+    else
+        win.back:Hide()
+        win.title:Hide()
+    end
 end
 
 local function UpdateHeader()
+    LayoutHeader()
     for _, b in ipairs(tabButtons) do TabColor(b, b.key == Tab()) end
     local d = state.detail
     win.title:SetText("")
     if d then
-        win.back:Show()
-        local label = (d.kind == "recap") and "death of " or "spells of "
+        local label = (d.kind == "recap") and "Death: " or "Spells: "
         if Plain(d.name) then win.title:SetText(label .. tostring(d.name)) else win.title:SetText(label .. "...") end
-    else
-        win.back:Hide()
     end
     win.session.text:SetText(SessionAll() and "All" or "Now")
     win.session:SetShown(Tab() ~= "log")
     win.clear:SetShown(Tab() == "log")
+    if win.latest then
+        win.latest:SetShown(Tab() == "log" and not d and (state.offset or 0) > 0)
+    end
 end
 
 local function HeaderButton(text, w, onClick)
     local b = CreateFrame("Button", nil, win)
-    b:SetSize(w, HEADER - 4)
-    b.text = b:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(b.text, 11)
-    b.text:SetPoint("CENTER")
+    b:SetSize(w, HEADER - 2)
+    b.text = Kit.Text(b, Kit.SMALL, C.TEXT_SECONDARY, "CENTER")
+    b.text:SetPoint("CENTER", 0, 1)
     b.text:SetText(text)
-    local hl = b:CreateTexture(nil, "HIGHLIGHT"); hl:SetColorTexture(1, 0.82, 0, 0.15); hl:SetAllPoints()
+    local hl = Kit.Fill(b, "HIGHLIGHT", C.BG_ROW_HOVER)
+    hl:SetAllPoints()
     b:SetScript("OnClick", onClick)
     return b
 end
@@ -475,15 +515,17 @@ local function Build()
     win:EnableMouseWheel(true)
     win.measure = win:CreateFontString(nil, "OVERLAY"); win.measure:Hide()
     win.bg = win:CreateTexture(nil, "BACKGROUND"); win.bg:SetAllPoints()
-    win.headBg = win:CreateTexture(nil, "BORDER")
-    win.headBg:SetPoint("TOPLEFT"); win.headBg:SetPoint("TOPRIGHT"); win.headBg:SetHeight(HEADER - 2)
-    win.headBg:SetColorTexture(0, 0, 0, 0.45)
-    local x = PAD
+    win.border = Kit.Border(win, C.BORDER_STRONG, "OVERLAY")
+    win.headBg = Kit.Fill(win, "BORDER", C.BG_SURFACE)
+    win.headBg:SetPoint("TOPLEFT", 1, -1); win.headBg:SetPoint("TOPRIGHT", -1, -1); win.headBg:SetHeight(HEADER - 2)
+    local headRule = Kit.Fill(win, "ARTWORK", C.BORDER_SUBTLE)
+    headRule:SetPoint("TOPLEFT", 1, -(HEADER - 1)); headRule:SetPoint("TOPRIGHT", -1, -(HEADER - 1)); headRule:SetHeight(1)
     for _, t in ipairs(TABS) do
-        local b = HeaderButton(t.text, 8 + #t.text * 7, function() ns.KLSetTab(t.key) end)
+        local b = HeaderButton(t.text, 10 + #t.text * 7, function() ns.KLSetTab(t.key) end)
         b.key = t.key
-        b:SetPoint("TOPLEFT", win, "TOPLEFT", x, -2)
-        x = x + b:GetWidth() + 2
+        b.under = Kit.Fill(b, "ARTWORK", C.ACCENT_GOLD)
+        b.under:SetPoint("BOTTOMLEFT", 0, 0); b.under:SetPoint("BOTTOMRIGHT", 0, 0); b.under:SetHeight(2)
+        b.under:Hide()
         tabButtons[#tabButtons + 1] = b
     end
     win.session = HeaderButton("Now", 34, function()
@@ -491,24 +533,47 @@ local function Build()
         state.detail, state.offset = nil, 0
         ns.KLRedraw()
     end)
-    win.session:SetPoint("TOPRIGHT", win, "TOPRIGHT", -PAD, -2)
+    win.session:SetPoint("TOPRIGHT", win, "TOPRIGHT", -PAD, -1)
     win.clear = HeaderButton("Clear", 40, function() ns.KLClear(); state.offset = 0; ns.KLRedraw() end)
-    win.clear:SetPoint("TOPRIGHT", win, "TOPRIGHT", -PAD, -2)
-    win.back = HeaderButton("< Back", 50, ns.KLBack)
-    win.back:SetPoint("TOPRIGHT", win.session, "TOPLEFT", -4, 0)
-    win.title = win:CreateFontString(nil, "OVERLAY")
-    ns.StyleText(win.title, 11)
-    win.title:SetTextColor(0.85, 0.85, 0.85)
-    win.title:SetPoint("BOTTOMLEFT", win, "TOPLEFT", PAD, 2)
+    win.clear:SetPoint("TOPRIGHT", win, "TOPRIGHT", -PAD, -1)
+
+    win.back = CreateFrame("Button", nil, win)
+    win.back:SetSize(56, HEADER - 2)
+    win.back:SetPoint("TOPLEFT", win, "TOPLEFT", PAD, -1)
+    local bhl = Kit.Fill(win.back, "HIGHLIGHT", C.BG_ROW_HOVER); bhl:SetAllPoints()
+    win.back.icon = Kit.Icon(win.back, "arrow-left", 12, C.ACCENT_GOLD)
+    win.back.icon:SetPoint("LEFT", 4, 0)
+    win.back.text = Kit.Text(win.back, Kit.SMALL, C.ACCENT_GOLD, "LEFT")
+    win.back.text:SetPoint("LEFT", win.back.icon, "RIGHT", 4, 0)
+    win.back.text:SetText("Back")
+    win.back:SetScript("OnClick", ns.KLBack)
+    win.back:Hide()
+
+    win.title = Kit.Text(win, Kit.SMALL, C.TEXT_PRIMARY, "LEFT")
+    win.title:SetWordWrap(false)
+    win.title:Hide()
+
     win.msg = win:CreateFontString(nil, "OVERLAY")
     ns.StyleText(win.msg, FontSize())
-    win.msg:SetTextColor(0.75, 0.75, 0.75)
+    win.msg:SetTextColor(C.TEXT_SECONDARY[1], C.TEXT_SECONDARY[2], C.TEXT_SECONDARY[3])
     win.msg:SetJustifyH("LEFT")
     win.msg:SetJustifyV("TOP")
     win.msg:SetWordWrap(true)
     win.msg:SetPoint("TOPLEFT", win, "TOPLEFT", PAD + 4, -(HEADER + 4))
     win.msg:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -(PAD + 4), PAD)
     win.msg:Hide()
+
+    -- Floating "Latest" pill shown only when scrolled back in the Log tab
+    win.latest = Kit.CreateButton(win, {
+        text = "Latest", width = 66, height = 20, icon = "chevron-down", iconSize = 11,
+        size = Kit.MICRO, tooltip = "Jump back to the newest combat log lines.",
+        onClick = function() state.offset = 0; ns.KLRedraw() end,
+    })
+    win.latest:SetFrameLevel((win:GetFrameLevel() or 1) + 12)
+    win.latest:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -6, 6)
+    Kit.SetBorderColor(win.latest.kitBorder, C.BORDER_ACCENT)
+    win.latest:Hide()
+
     win:SetScript("OnMouseWheel", function(_, delta)
         if Tab() == "log" and not state.detail then
             state.offset = math.max(0, state.offset + delta * 3)      -- wheel up = older lines
