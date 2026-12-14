@@ -15,7 +15,9 @@ The fonts are unmodified and keep their names (the OFL requires that, because An
 Reserved Font Name). Each licence file ships beside its font in every zip.
 
 The Lucide atlas contains only the icons used by KutzUI. Unmodified SVG sources and the pinned upstream
-revision are in `tools/lucide/`; `tools/make_lucide_icons.js` renders the tintable atlas and shared Lua
+revision are in `tools/lucide/` (icons added later are unmodified files from the `lucide-static`
+1.72.0 npm package, listed under `lucideStatic` in the manifest; `triangle-alert` is also reachable by its
+older name `alert-triangle`); `tools/make_lucide_icons.js` renders the tintable atlas and shared Lua
 helper. The full upstream licence, including the Feather notice, ships beside the atlas. Lucide:
 <https://lucide.dev/>; source: <https://github.com/lucide-icons/lucide>.
 

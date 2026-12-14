@@ -42,7 +42,8 @@ SPDX-FileCopyrightText = "2026 Lucide Icons and Contributors"
 SPDX-License-Identifier = "ISC"
 
 [[annotations]]
-path = ["tools/lucide/icons/type.svg", "tools/lucide/icons/compass.svg", "tools/lucide/icons/x.svg", "tools/lucide/icons/upload.svg", "tools/lucide/icons/download.svg", "tools/lucide/icons/chevron-left.svg", "tools/lucide/icons/chevron-right.svg", "tools/lucide/icons/minus.svg", "tools/lucide/icons/plus.svg"]
+path = ["tools/lucide/icons/type.svg", "tools/lucide/icons/compass.svg", "tools/lucide/icons/x.svg", "tools/lucide/icons/upload.svg", "tools/lucide/icons/download.svg", "tools/lucide/icons/chevron-left.svg", "tools/lucide/icons/chevron-right.svg", "tools/lucide/icons/minus.svg", "tools/lucide/icons/plus.svg",
+        "tools/lucide/icons/search.svg", "tools/lucide/icons/trash-2.svg", "tools/lucide/icons/arrow-left.svg", "tools/lucide/icons/triangle-alert.svg", "tools/lucide/icons/check.svg", "tools/lucide/icons/info.svg", "tools/lucide/icons/chevron-down.svg", "tools/lucide/icons/chevron-up.svg"]
 precedence = "override"
 SPDX-FileCopyrightText = ["2026 Lucide Icons and Contributors", "2013-present Cole Bemis"]
 SPDX-License-Identifier = "ISC AND MIT"

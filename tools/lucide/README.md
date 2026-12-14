@@ -1,7 +1,10 @@
 # Lucide subset
 
 `manifest.json` pins the upstream [Lucide](https://github.com/lucide-icons/lucide) commit, icon names,
-renderer and atlas layout. SVGs in `icons/` are unmodified files from that commit. The full upstream
+renderer and atlas layout. SVGs in `icons/` are unmodified files from that commit, except the icons listed under `lucideStatic`,
+which are unmodified `icons/*.svg` files from the `lucide-static` npm package at the version recorded there
+(same 24x24 viewBox and stroke attributes, so they render identically). `aliases` maps older Lucide names
+(for example `alert-triangle`) onto the same atlas cell. The full upstream
 licence, including Feather's MIT notice, ships in `KutzUI/Media/Icons/Lucide-LICENSE.txt`.
 
 Only the generated atlas and shared Lua helper are needed in game. To regenerate them:

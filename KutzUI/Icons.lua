@@ -33,14 +33,32 @@ local INDEX = {
     ["minus"] = 27,
     ["plus"] = 28,
     ["copy"] = 29,
+    ["search"] = 30,
+    ["trash-2"] = 31,
+    ["arrow-left"] = 32,
+    ["triangle-alert"] = 33,
+    ["check"] = 34,
+    ["info"] = 35,
+    ["refresh-cw"] = 36,
+    ["filter"] = 37,
+    ["play"] = 38,
+    ["pause"] = 39,
+    ["coins"] = 40,
+    ["map-pin"] = 41,
+    ["chevron-down"] = 42,
+    ["chevron-up"] = 43,
+    ["alert-triangle"] = 33, -- alias of triangle-alert
 }
 function ns.SetIcon(texture, name)
     local index = INDEX[name]
     if index == nil then return false end
     local column, row = index % 8, math.floor(index / 8)
     texture:SetTexture(ATLAS)
-    texture:SetTexCoord(column / 8, (column + 1) / 8, row / 4, (row + 1) / 4)
+    texture:SetTexCoord(column / 8, (column + 1) / 8, row / 8, (row + 1) / 8)
     return true
+end
+function ns.HasIcon(name)
+    return INDEX[name] ~= nil
 end
 function ns.CreateIcon(parent, name, size, layer)
     if INDEX[name] == nil then return nil end
