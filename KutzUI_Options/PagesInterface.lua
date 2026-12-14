@@ -63,7 +63,7 @@ local function BuildActionBarsPage()
         end
         if #bars > 0 then
             local chosen = bars[1].key
-            p:Cycler("One bar on its own", bars,
+            p:Dropdown("One bar on its own", bars,
                 function() return chosen end,
                 function(k) chosen = k end,
                 { tip = "Pick a bar, then use the slider below to give just that bar its own size." })
@@ -80,8 +80,11 @@ local function BuildActionBarsPage()
     if ns.Enabled("keybinds") then
         p:Check("Short mouse button names (M4, M5)",
             function() return M.DB.shortKeys ~= false end,
-            function(v) M.DB.shortKeys = v and true or false end,
-            "\"Mouse Button 4\" becomes \"M4\" (and mouse wheel becomes MwU / MwD) so the label fits. Turning it off needs a /reload to take effect.")
+            function(v)
+                M.DB.shortKeys = v and true or false
+                if ns.RefreshKeybinds then ns.RefreshKeybinds() end
+            end,
+            "\"Mouse Button 4\" becomes \"M4\" (and mouse wheel becomes MwU / MwD) so the label fits. Takes effect immediately.")
     else
         p:Note("The short key names module is switched off (UI features tab).", 2)
     end
@@ -168,9 +171,9 @@ local function BuildTooltipPlacePage()
     p:Col(1)
     p:Section("Your locations")
     p:Buttons({
-        { text = "Show / hide locations", w = 170, click = function() ns.ToggleTooltipMover() end,
+        { text = "Show / hide locations", w = 176, variant = "primary", icon = "map-pin", click = function() ns.ToggleTooltipMover() end,
           tip = "Shows three coloured boxes, Location 1, 2 and 3. Drag each where you want tooltips to appear, then right-click a box (or press this button again) to save." },
-        { text = "Reset", w = 80, click = function() ns.ResetTooltip() end,
+        { text = "Reset", w = 78, click = function() ns.ResetTooltip() end,
           tip = "Puts the three locations back where they started and sends every tooltip back to Blizzard's usual spot." },
     })
     p:Note("A tooltip grows toward the middle of the screen from its box, so it never runs off the edge. Each tooltip uses the location you pick on the right.", 4)
@@ -182,7 +185,7 @@ local function BuildTooltipPlacePage()
     p:Section("Where each tooltip goes")
     for _, scenario in ipairs(ns.TT_SCENARIOS) do
         local key = scenario.key
-        p:Cycler(scenario.name, ns.TT_PLACES,
+        p:Dropdown(scenario.name, ns.TT_PLACES,
             function() return ns.TTWhere(key) end,
             function(k) ns.SetTTWhere(key, k) end,
             { tip = "Where the tooltip goes when you point at: " .. scenario.name .. "." })
@@ -240,9 +243,9 @@ local function BuildDamageMeterPage()
         function() return ns.DMEnabled() end,
         function(v) ns.SetDMEnabled(v) end,
         "The same setting as Blizzard's Options > Gameplay > Damage Meter. Its text uses your chosen font automatically.")
-    local status = M.Text(p.frame, 11, "LEFT", M.GREY)
+    local status = M.Text(p.frame, M.Kit.SMALL, "LEFT", M.GREY)
     status:SetPoint("TOPLEFT", p:X(), p:Y())
-    status:SetWidth(p.colW)
+    status:SetWidth(p:W())
     status:SetWordWrap(true)
     p:Advance(48)
     p.refreshers[#p.refreshers + 1] = function()
@@ -250,14 +253,14 @@ local function BuildDamageMeterPage()
         local r = ns.dmLoadResult
         if not ok then
             status:SetText("Not available right now: " .. ((type(reason) == "string" and reason ~= "") and reason or "the game did not say why") .. ".")
-            status:SetTextColor(1, 0.5, 0.2)
+            status:SetTextColor(M.C.WARNING[1], M.C.WARNING[2], M.C.WARNING[3], 1)
         elseif ns.DMEnabled() and not ns.DMCodeLoaded() then
             status:SetText("The meter is on, but Blizzard's damage meter code is not loaded"
                 .. (r and not r.ok and (": " .. tostring(r.reason or "the game did not say why")) or " yet (try /reload)") .. ".")
-            status:SetTextColor(1, 0.5, 0.2)
+            status:SetTextColor(M.C.WARNING[1], M.C.WARNING[2], M.C.WARNING[3], 1)
         else
             status:SetText("The game says the damage meter is available here.")
-            status:SetTextColor(M.GREY[1], M.GREY[2], M.GREY[3])
+            status:SetTextColor(M.GREY[1], M.GREY[2], M.GREY[3], 1)
         end
     end
 
@@ -300,7 +303,7 @@ local function BuildMinimapPage()
     })
 
     p:Section("Clock")
-    p:Cycler("Where the clock goes", ns.MM_CLOCK_MODES,
+    p:Dropdown("Where the clock goes", ns.MM_CLOCK_MODES,
         function() return ns.MMClockMode() end,
         function(k) ns.SetMMClockMode(k) end,
         { tip = "The screen corner is as far top-right as it goes. 'Where Blizzard puts it' undoes any move." })
@@ -325,26 +328,61 @@ local function BuildMinimapPage()
     end
 
     p:Col(2)
-    p:Section("Buttons from other addons")
-    local found = ns.MMAddonButtons()
-    if #found == 0 then
-        p:Note("No addon buttons were found on the minimap. Buttons that other addons add later show up here after a reload.", 3)
-    else
-        for _, b in ipairs(found) do
-            local name = b.name
-            p:Check(name,
-                function() return ns.MMAddonShown(name) end,
-                function(v) ns.SetMMAddonShown(name, v) end,
-                "Show or hide the minimap button that the " .. name .. " addon adds.")
+    local addonCard = p:Section("Buttons from other addons")
+    local ax, ay, aw = p:X(), p:Y(), p:W()
+    local emptyNote = M.Text(p.frame, M.Kit.SMALL, "LEFT", M.GREY)
+    emptyNote:SetPoint("TOPLEFT", ax, ay)
+    emptyNote:SetWidth(aw)
+    emptyNote:SetWordWrap(true)
+    emptyNote:SetText("No addon buttons were found on the minimap yet. Buttons loaded later appear automatically when you reopen this page.")
+    local hideBtn = M.Btn(p.frame, "Hide all", 104, 24, function() ns.SetAllMMAddonShown(false); p:Refresh() end)
+    local showBtn = M.Btn(p.frame, "Show all", 104, 24, function() ns.SetAllMMAddonShown(true); p:Refresh() end)
+    local alertNote = M.Text(p.frame, M.Kit.SMALL, "LEFT", M.GREY)
+    alertNote:SetWidth(aw)
+    alertNote:SetWordWrap(true)
+    alertNote:SetText("Marked (alert): these tell you something, like new mail or a queue pop, so they stay visible by default. Hidden buttons still work in the background; you just don't see them.")
+    local resetBtn = M.Btn(p.frame, "Reset minimap options", 190, 24, function() ns.ResetMinimap(); p:Refresh() end, {
+        tip = "Back to the clean look.",
+    })
+
+    local addonPool = {}
+    local function SyncAddonList()
+        local found = ns.MMAddonButtons()
+        local n = #found
+        emptyNote:SetShown(n == 0)
+        for i = 1, n do
+            local sw = addonPool[i]
+            if not sw then
+                sw = M.Kit.CreateSwitch(p.frame, { width = aw, height = 24 })
+                sw:SetPoint("TOPLEFT", ax, ay - (i - 1) * 26)
+                addonPool[i] = sw
+            end
+            local name = found[i].name
+            sw.kitText:SetText(name)
+            sw.kitTip = "Show or hide the minimap button that the " .. name .. " addon adds."
+            sw.kitOnToggle = function() ns.SetMMAddonShown(name, not ns.MMAddonShown(name)); p:Refresh() end
+            sw:SetKitChecked(ns.MMAddonShown(name))
+            sw:Show()
         end
-        p:Buttons({
-            { text = "Hide all", w = 110, click = function() ns.SetAllMMAddonShown(false) end },
-            { text = "Show all", w = 110, click = function() ns.SetAllMMAddonShown(true) end },
-        })
+        for i = n + 1, #addonPool do addonPool[i]:Hide() end
+        local listH = (n == 0) and 48 or (n * 26 + 4)
+        local btnY = ay - listH
+        hideBtn:ClearAllPoints(); hideBtn:SetPoint("TOPLEFT", ax, btnY)
+        showBtn:ClearAllPoints(); showBtn:SetPoint("TOPLEFT", ax + 112, btnY)
+        hideBtn:SetShown(n > 0); showBtn:SetShown(n > 0)
+        local noteY = btnY - (n > 0 and 34 or 4)
+        alertNote:ClearAllPoints(); alertNote:SetPoint("TOPLEFT", ax, noteY)
+        resetBtn:ClearAllPoints(); resetBtn:SetPoint("TOPLEFT", ax, noteY - 62)
+        local bottomY = noteY - 92
+        p.ys[2] = bottomY
+        if addonCard then
+            local cardTop = ay + addonCard.top + 2
+            addonCard:SetHeight(math.max(44, cardTop - bottomY + 8))
+        end
+        if M.SyncScrollFor then M.SyncScrollFor(p) end
     end
-    p:Note("Marked (alert): these tell you something, like new mail or a queue pop, so they stay visible by default. Hidden buttons still work in the background; you just don't see them.", 4)
-    p:Buttons({ { text = "Reset minimap options", w = 190, click = function() ns.ResetMinimap() end,
-        tip = "Back to the clean look." } })
+    SyncAddonList()
+    p.refreshers[#p.refreshers + 1] = SyncAddonList
 end
 
 local function WindowControls(p, key, what)
@@ -449,7 +487,7 @@ local function BuildMorePage()
         p:Check("Label equipped / not equipped on gear comparisons",
             function() return ns.TTOption("ttCompare") end,
             function(v) ns.SetTTOption("ttCompare", v and true or false) end,
-            "When you hover gear and the game shows what you are wearing beside it, the worn item gets a green border and a green EQUIPPED bar, and the item you are hovering gets an orange border and an orange NOT EQUIPPED bar. While a comparison is showing, these colours replace the quality border.")
+            "When you hover gear and the game shows what you are wearing beside it, the worn item gets a blue border and an EQUIPPED banner, and the hovered item gets an orange border and a NOT EQUIPPED banner.")
         p:Check("Show IDs (item, spell, NPC)",
             function() return ns.TTOption("ttIds") end,
             function(v) ns.SetTTOption("ttIds", v and true or false) end,

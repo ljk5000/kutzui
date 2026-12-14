@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------
 -- KutzUI / settings pages
--- Profiles and the Modules page.
+-- Package overview, Profiles, and the UI features (Modules) page.
 --
 -- Part of KutzUI_Options. These files load only when you open /kutz, and only
 -- after Menu.lua, which publishes the widget toolkit on KutzUI._opt.
@@ -9,6 +9,7 @@
 local ns = _G.KutzUI
 local M = ns._opt
 if not M then error("KutzUI settings pages loaded before Menu.lua") end
+local Kit, C = M.Kit, M.C
 
 local function BuildModulesPage()
     local p = M.NewPage("UI features", "Switch whole parts of Kutz UI on or off. A part that is off creates nothing and leaves Blizzard's own look untouched.")
@@ -26,32 +27,38 @@ local function BuildModulesPage()
     end
 
     p:Col(2)
-    p:Note("Addon Monitor also requires KutzUI_Monitor enabled in AddOns. Inventory is a separate addon, not a UI feature switch.", 4)
-    p:Section("Apply")
-    local note = M.Text(p.frame, 12, "LEFT", { 1, 0.5, 0.2 })
+    p:Section("Apply changes")
+    local note = M.Text(p.frame, Kit.BODY, "LEFT", M.MUTED)
     note:SetPoint("TOPLEFT", p:X(), p:Y())
-    note:SetWidth(p.colW)
+    note:SetWidth(p:W())
     note:SetWordWrap(true)
     p:Advance(34)
+    local reloadBtns = p:Buttons({ { text = "Reload UI", w = 136, click = function() ReloadUI() end,
+        tip = "Reloads the interface so the switches above take effect (same as typing /reload)." } })
+    local reloadBtn = reloadBtns[1]
     p.refreshers[#p.refreshers + 1] = function()
         local changed = false
         for _, m in ipairs(ns.MODULES) do
             if ns.startedOn and ns.startedOn[m.key] ~= ns.Enabled(m.key) then changed = true end
         end
         note:SetText(changed and "Changes are saved. Press Reload UI to apply them." or "Nothing changed since the game started.")
+        local tc = changed and C.WARNING or M.MUTED
+        note:SetTextColor(tc[1], tc[2], tc[3], 1)
+        if reloadBtn then
+            reloadBtn:SetVariant(changed and "primary" or "default")
+        end
     end
-    p:Buttons({ { text = "Reload UI", w = 130, click = function() ReloadUI() end,
-        tip = "Reloads the interface so the switches above take effect (same as typing /reload)." } })
-
+    p:Note("Addon Monitor also requires KutzUI_Monitor enabled in AddOns. Inventory is a separate addon, not a UI feature switch.", 3)
     if not ns.moduleMemory.monitor then
         p:Note("Addon Monitor is not running. Enable KutzUI_Monitor in AddOns and its feature switch, then reload.", 3)
     end
+
     p:Section("Memory")
-    local mem = M.Text(p.frame, 11, "LEFT", M.GREY)
+    local mem = M.Text(p.frame, Kit.SMALL, "LEFT", M.GREY)
     mem:SetPoint("TOPLEFT", p:X(), p:Y())
-    mem:SetWidth(p.colW)
+    mem:SetWidth(p:W())
     mem:SetWordWrap(true)
-    p:Advance(90)
+    p:Advance(96)
     local lastMemUpdate
     p.refreshers[#p.refreshers + 1] = function()
         local now = GetTime()
@@ -74,26 +81,29 @@ local function BuildProfilesPage()
     local p = M.NewPage("Profiles", "Save your settings under a name, switch between setups, give a character its own, and copy your settings as text to back them up or share them.")
     M.pages.profiles = p
 
-    local status
+    local status, reloadBtn
+    local loadedNeedsReload = false
     local function Say(msg, bad)
         status:SetText(msg)
-        if bad then status:SetTextColor(1, 0.4, 0.35) else status:SetTextColor(M.GOLD[1], M.GOLD[2], M.GOLD[3]) end
+        local tc = bad and C.DANGER or M.GOLD
+        status:SetTextColor(tc[1], tc[2], tc[3], 1)
     end
 
     p:Columns(2)
     p:Col(1)
     p:Section("Your profiles")
-    local info = M.Text(p.frame, 11, "LEFT", M.GREY)
+    local w = p:W()
+    local info = M.Text(p.frame, Kit.SMALL, "LEFT", M.GREY)
     info:SetPoint("TOPLEFT", p:X(), p:Y())
-    info:SetWidth(p.colW)
+    info:SetWidth(w)
     info:SetWordWrap(true)
-    p:Advance(44)
+    p:Advance(46)
     p.refreshers[#p.refreshers + 1] = function()
         info:SetText("Active profile: " .. (ns.ProfileActive() or "none yet") .. "   -   this character uses: "
             .. (ns.ProfileAssigned() or "whatever is active") .. ".\nEach character gets its own profile when it first logs in; the active profile follows your changes automatically.")
     end
 
-    local nameBox, nameHolder = M.MakeEditBox(p.frame, p.colW - 100)
+    local nameBox, nameHolder = M.MakeEditBox(p.frame, w - 98, { placeholder = "Profile name" })
     nameHolder:SetPoint("TOPLEFT", p:X(), p:Y())
     local saveBtn = M.Btn(p.frame, "Save as", 90, 24, function()
         local ok, res = ns.ProfileSave(nameBox:GetText())
@@ -104,48 +114,45 @@ local function BuildProfilesPage()
         else
             Say(res, true)
         end
-    end)
-    saveBtn:SetPoint("TOPLEFT", p:X() + p.colW - 90, p:Y())
-    M.Tip(saveBtn, "Copies your current settings into a profile with the name typed on the left (a new one, or overwrites that name).")
-    p:Advance(32)
-
-    status = M.Text(p.frame, 11, "LEFT", M.GOLD)
-    status:SetPoint("TOPLEFT", p:X(), p:Y())
-    status:SetWidth(p.colW)
-    status:SetWordWrap(true)
+    end, { variant = "primary", tip = "Copies your current settings into a profile with the name typed on the left (a new one, or overwrites that name)." })
+    saveBtn:SetPoint("TOPLEFT", p:X() + w - 90, p:Y())
     p:Advance(30)
 
+    status = M.Text(p.frame, Kit.SMALL, "LEFT", M.GOLD)
+    status:SetPoint("TOPLEFT", p:X(), p:Y())
+    status:SetWidth(w)
+    status:SetWordWrap(true)
+    p:Advance(28)
+
+    local VISIBLE = 8
     local rows, first = {}, 0                     -- first: how many profiles are scrolled past
     local confirmDelete, confirmToken = nil, 0    -- keyed by profile name, never by recycled row slot
     local listBox = CreateFrame("Frame", nil, p.frame)
-    listBox:SetSize(p.colW, 8 * 28)
+    listBox:SetSize(w, VISIBLE * 28)
     listBox:SetPoint("TOPLEFT", p:X(), p:Y())
-    listBox:EnableMouseWheel(true)
-    listBox:SetScript("OnMouseWheel", function(_, delta)
-        local most = math.max(0, #ns.ProfileNames() - 8)
-        first = math.max(0, math.min(most, first - delta))
-        p:Refresh()
-    end)
-    for i = 1, 8 do
+
+    local rowW = w - 12
+    for i = 1, VISIBLE do
         local row = CreateFrame("Frame", nil, listBox)
         row.name = false                          -- the profile this row shows (none yet)
-        row:SetSize(p.colW, 26)
+        row:SetSize(rowW, 26)
         row:SetPoint("TOPLEFT", listBox, "TOPLEFT", 0, -(i - 1) * 28)
-        local bg = M.Fill(row, "BACKGROUND", 0.085, 0.09, 0.12, 1)
+        local bg = Kit.Fill(row, "BACKGROUND", i % 2 == 0 and C.BG_SURFACE_2 or C.BG_INPUT)
         bg:SetAllPoints()
-        row.text = M.Text(row, 12, "LEFT")
-        row.text:SetPoint("LEFT", 8, 0)
-        row.text:SetWidth(p.colW - 170)
+        Kit.Border(row, C.BORDER_SUBTLE)
+        row.text = M.Text(row, Kit.SMALL, "LEFT", M.WHITE)
+        row.text:SetPoint("LEFT", 7, 0)
+        row.text:SetWidth(rowW - 144)
         row.text:SetWordWrap(false)
-        row.load = M.Btn(row, "Load", 44, 20, function()
+        row.load = M.Btn(row, "Load", 42, 20, function()
             if not row.name then return end
             ns.ProfileLoad(row.name)
+            loadedNeedsReload = true
             Say("Loaded '" .. row.name .. "'. Press Reload UI (right) to apply it.")
             p:Refresh()
-        end)
+        end, { tip = "Replaces your settings with this profile. Reload the UI afterwards." })
         row.load:SetPoint("RIGHT", row, "RIGHT", -92, 0)
-        M.Tip(row.load, "Replaces your settings with this profile. Reload the UI afterwards.")
-        row.char = M.Btn(row, "Char", 44, 20, function()
+        row.char = M.Btn(row, "Char", 42, 20, function()
             if not row.name then return end
             if ns.ProfileAssigned() == row.name then
                 ns.ProfileAssign(false)                 -- false: don't make a new one for it either
@@ -155,10 +162,9 @@ local function BuildProfilesPage()
                 Say("'" .. row.name .. "' will be loaded whenever this character logs in.")
             end
             p:Refresh()
-        end)
-        row.char:SetPoint("RIGHT", row, "RIGHT", -46, 0)
-        M.Tip(row.char, "Use this profile on this character: it is loaded when the character logs in. Click again to stop; the character then uses whichever profile is active.")
-        row.del = M.Btn(row, "Del", 40, 20, function()
+        end, { tip = "Use this profile on this character: it is loaded when the character logs in. Click again to stop; the character then uses whichever profile is active." })
+        row.char:SetPoint("RIGHT", row, "RIGHT", -48, 0)
+        row.del = M.Btn(row, "Del", 42, 20, function()
             if not row.name then return end
             if confirmDelete == row.name then
                 confirmDelete = nil
@@ -177,24 +183,32 @@ local function BuildProfilesPage()
                     end
                 end)
             end
-        end)
-        row.del:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-        M.Tip(row.del, "Deletes this profile (click twice).")
+        end, { variant = "danger", tip = "Deletes this profile (click twice to confirm)." })
+        row.del:SetPoint("RIGHT", row, "RIGHT", -3, 0)
         rows[i] = row
     end
-    p:Advance(8 * 28)
-    local more = M.Text(p.frame, 11, "LEFT", M.GREY)
+    p:Advance(VISIBLE * 28 + 2)
+    local more = M.Text(p.frame, Kit.MICRO, "LEFT", M.MUTED)
     more:SetPoint("TOPLEFT", p:X(), p:Y())
-    more:SetWidth(p.colW)
-    p:Advance(18)
+    more:SetWidth(w)
+    p:Advance(16)
+
+    local listBar = Kit.CreateScrollbar(listBox, nil, {
+        width = 8, wheelTarget = listBox, readout = more,
+        total = function() return #ns.ProfileNames() end,
+        visible = function() return VISIBLE end,
+        getOffset = function() return first end,
+        setOffset = function(v) first = v; p:Refresh() end,
+    })
+    listBar:SetPoint("TOPRIGHT", 0, 0)
+    listBar:SetPoint("BOTTOMRIGHT", 0, 0)
+
     p.refreshers[#p.refreshers + 1] = function()
         local names = ns.ProfileNames()
-        first = math.max(0, math.min(first, #names - 8))
-        if #names > 8 then
-            more:SetText(string.format("Showing %d-%d of %d profiles. Scroll the list with the mouse wheel.", first + 1, first + 8, #names))
-        else
-            more:SetText("")
-        end
+        first = math.max(0, math.min(first, #names - VISIBLE))
+        listBar:SetShown(#names > VISIBLE)
+        listBar:Update()
+        if #names <= VISIBLE then more:SetText("") end
         for i, row in ipairs(rows) do
             local name = names[first + i]
             row.name = name or false
@@ -202,22 +216,26 @@ local function BuildProfilesPage()
             if name then
                 local tags = {}
                 if name == ns.ProfileActive() then tags[#tags + 1] = "active" end
-                if name == ns.ProfileAssigned() then tags[#tags + 1] = "this character" end
-                row.text:SetText(name .. (#tags > 0 and ("  (" .. table.concat(tags, ", ") .. ")") or ""))
-                row.del.text:SetText(confirmDelete == name and "Sure?" or "Del")
+                if name == ns.ProfileAssigned() then tags[#tags + 1] = "char" end
+                row.text:SetText(name .. (#tags > 0 and (" (" .. table.concat(tags, ", ") .. ")") or ""))
+                local tc = (name == ns.ProfileActive()) and M.GOLD or M.WHITE
+                row.text:SetTextColor(tc[1], tc[2], tc[3], 1)
+                row.del:SetLabel(confirmDelete == name and "Sure?" or "Del")
             else
-                row.del.text:SetText("Del")
+                row.del:SetLabel("Del")
             end
         end
+        if reloadBtn then reloadBtn:SetVariant(loadedNeedsReload and "primary" or "default") end
     end
 
     p:Col(2)
     p:Section("Copy your settings as text")
-    p:Note("Creates one line of text for your current settings. Click in the box, press Ctrl+A then Ctrl+C, and keep it somewhere safe (or send it to a friend).", 3)
-    local exportBox, exportHolder = M.MakeEditBox(p.frame, p.colW)
+    local w2 = p:W()
+    p:Note("Creates one line of text for your current settings. Click in the box, press Ctrl+A then Ctrl+C, and keep it somewhere safe.", 3)
+    local exportBox, exportHolder = M.MakeEditBox(p.frame, w2, { placeholder = "Click Create export text below" })
     exportHolder:SetPoint("TOPLEFT", p:X(), p:Y())
     p:Advance(30)
-    p:Buttons({ { text = "Create export text", w = 170, click = function()
+    p:Buttons({ { text = "Create export text", w = 176, click = function()
         local ok, text = pcall(ns.ProfileExport)
         if ok then
             exportBox:SetText(text)
@@ -230,14 +248,14 @@ local function BuildProfilesPage()
     end, tip = "Fills the box above with your current settings." } })
 
     p:Section("Bring settings in")
-    p:Note("Paste an export here (click in the box, then Ctrl+V). It becomes a new profile; your current settings are not touched until you load it.", 3)
-    local importBox, importHolder = M.MakeEditBox(p.frame, p.colW)
+    p:Note("Paste an export here (Ctrl+V). It becomes a new profile; your current settings are not touched until you load it.", 3)
+    local importBox, importHolder = M.MakeEditBox(p.frame, w2, { placeholder = "Paste KUTZ1:... text here" })
     importHolder:SetPoint("TOPLEFT", p:X(), p:Y())
     p:Advance(30)
-    local importName, importNameHolder = M.MakeEditBox(p.frame, p.colW - 154)
+    local importName, importNameHolder = M.MakeEditBox(p.frame, w2 - 150, { placeholder = "Name" })
     importNameHolder:SetPoint("TOPLEFT", p:X(), p:Y())
     importName:SetText("Imported")
-    local importBtn = M.Btn(p.frame, "Import as profile", 148, 24, function()
+    local importBtn = M.Btn(p.frame, "Import as profile", 144, 24, function()
         local settings, err = ns.ProfileParse(importBox:GetText())
         if not settings then Say(err, true); return end
         local ok, res = ns.ProfileCreate(importName:GetText(), settings)
@@ -248,34 +266,101 @@ local function BuildProfilesPage()
         else
             Say(res, true)
         end
-    end)
-    importBtn:SetPoint("TOPLEFT", p:X() + p.colW - 148, p:Y())
-    M.Tip(importBtn, "Reads the pasted text and saves it as a new profile with the name on the left.")
-    p:Advance(36)
+    end, { tip = "Reads the pasted text and saves it as a new profile with the name on the left." })
+    importBtn:SetPoint("TOPLEFT", p:X() + w2 - 144, p:Y())
+    p:Advance(34)
 
     p:Section("Apply")
-    p:Note("Loading a profile changes your saved settings; many things only take effect after a reload.", 3)
-    p:Buttons({ { text = "Reload UI", w = 130, click = function() ReloadUI() end,
+    p:Note("Loading a profile changes your saved settings; many things only take effect after a reload.", 2)
+    local rbtns = p:Buttons({ { text = "Reload UI", w = 136, click = function() ReloadUI() end,
         tip = "Reloads the interface (same as typing /reload)." } })
+    reloadBtn = rbtns[1]
+end
+
+local function BuildPackagePage()
+    local p = M.NewPage("KutzUI overview", "Lightweight, modular UI suite built for clarity. Pick a section from the left or jump straight to popular controls below.")
+    M.pages.package = p
+
+    p:Columns(2)
+    p:Col(1)
+    p:Section("Status")
+    local w = p:W()
+    local modSummary = M.Text(p.frame, Kit.BODY, "LEFT", M.WHITE)
+    modSummary:SetPoint("TOPLEFT", p:X(), p:Y())
+    modSummary:SetWidth(w)
+    local profSummary = M.Text(p.frame, Kit.SMALL, "LEFT", M.GREY)
+    profSummary:SetPoint("TOPLEFT", p:X(), p:Y() - 20)
+    profSummary:SetWidth(w)
+    local monRow = CreateFrame("Frame", nil, p.frame)
+    monRow:SetSize(w, 20)
+    monRow:SetPoint("TOPLEFT", p:X(), p:Y() - 40)
+    local monLabel = M.Text(monRow, Kit.SMALL, "LEFT", M.GREY)
+    monLabel:SetPoint("LEFT", 0, 0)
+    monLabel:SetText("Addon Monitor:")
+    local monBadge = Kit.CreateBadge(monRow, "OFF", M.MUTED)
+    monBadge:SetPoint("LEFT", monLabel, "RIGHT", 8, 0)
+    p:Advance(68)
+
+    local monBtn
+    p.refreshers[#p.refreshers + 1] = function()
+        local active, total = 0, #(ns.MODULES or {})
+        for i = 1, total do
+            if ns.Enabled(ns.MODULES[i].key) then active = active + 1 end
+        end
+        local fontName = ns.CurrentFontKey and ns.CurrentFontKey() or "default"
+        for _, f in ipairs(ns.FONTS or {}) do
+            if f.key == fontName then fontName = f.name; break end
+        end
+        modSummary:SetText(string.format("%d of %d interface features active", active, total))
+        profSummary:SetText("Profile: " .. (ns.ProfileActive() or "Default") .. "   |   Font: " .. fontName)
+        local monOn = type(ns.MonitorOpen) == "function"
+        monBadge:SetBadge(monOn and "RUNNING" or "OFF", monOn and C.SUCCESS or M.MUTED)
+        if monBtn then
+            monBtn:SetKitEnabled(monOn, "Enable KutzUI_Monitor in the AddOns menu and reload to use Addon Monitor.")
+        end
+    end
+
+    p:Section("Quick start")
+    p:Buttons({
+        { text = "Unit frames", w = 128, icon = "user-round", click = function() M.ShowTab("frames") end,
+          tip = "Position, scale, health/power bars and portraits." },
+        { text = "Cast bars", w = 128, icon = "wand-sparkles", click = function() M.ShowTab("cast") end,
+          tip = "Cast bar size, shape, textures, safe zone and interrupt shield." },
+    })
+    p:Buttons({
+        { text = "Chat & log", w = 128, icon = "messages-square", click = function() M.ShowTab("chat") end,
+          tip = "Short channel tags, timestamps, opacity and copy chat." },
+        { text = "Action bars", w = 128, icon = "grid-2x2", click = function() M.ShowTab("actionbars") end,
+          tip = "Bar scaling, XP bar placement, page lock and short keybinds." },
+    })
+    p:Buttons({
+        { text = "Tooltips", w = 128, icon = "mouse-pointer-2", click = function() M.ShowTab("tooltipplace") end,
+          tip = "Per-context tooltip anchors, cursor follow and gear comparison banners." },
+        { text = "Minimap", w = 128, icon = "compass", click = function() M.ShowTab("minimap") end,
+          tip = "Button cleanup, clock placement and world map coordinates." },
+    })
+    local utilBtns = p:Buttons({
+        { text = "UI features", w = 128, icon = "sliders-horizontal", variant = "primary", click = function() M.ShowTab("modules") end,
+          tip = "Turn individual KutzUI modules on or off." },
+        { text = "Addon Monitor", w = 128, icon = "gauge", click = function() if ns.MonitorOpen then ns.MonitorOpen() end end,
+          tip = "Open /kutz mon to inspect errors, taint, frame hitches and memory." },
+    })
+    monBtn = utilBtns[2]
+
+    p:Col(2)
+    p:Section("Included addons")
+    p:Note("KutzUI  -  Core modules and profiles. Open settings anytime with /kutz (or /kutz help for all commands).", 3)
+    p:Note("KutzUI - Settings  -  Loads on demand only when you open /kutz.", 2)
+    p:Note("KutzUI - Addon Monitor  -  Optional error, taint, hitch and memory diagnostics (/kutz mon).", 2)
+    p:Note("KutzUI - Inventory  -  Independent bag/bank recorder (/kinv) that works even with KutzUI disabled.", 2)
+    p:Buttons({ { text = "Manage profiles", w = 152, icon = "save", click = function() M.ShowTab("profiles") end,
+        tip = "Save, switch, export and import character profiles." } })
+
+    p:Section("Desktop companion & updates")
+    p:Note("KutzUI Companion watches SavedVariables and uploads snapshots after /reload or logout. Never paste API keys into addon settings.", 4)
+    p:Note("When updating, replace only the AddOns folders and leave WTF untouched so KutzUIDB and KutzInventoryDB stay intact.", 3)
 end
 
 M.builders.modules = BuildModulesPage
 M.builders.profiles = BuildProfilesPage
-
-M.builders.package = function()
-    local p = M.NewPage("KutzUI package", "Choose addons in the game AddOns menu. Configure interface features here; connect inventory uploads in the desktop companion.")
-    M.pages.package = p
-    p:Columns(2)
-    p:Section("In the game")
-    p:Note("KutzUI: interface features and profiles. KutzUI - Settings opens only with /kutz and requires KutzUI.", 4)
-    p:Note("KutzUI - Inventory: independent recording with /kinv. Works with KutzUI disabled. Reload or log out to save inventory for export.", 4)
-    p:Note("KutzUI - Addon Monitor: optional diagnostics, requires KutzUI. Disable separately in AddOns. Existing settings stay in KutzUIDB.", 4)
-    p:Buttons({ { text = "UI features", w = 130, click = function() M.ShowTab("modules") end },
-        { text = "Profiles", w = 100, click = function() M.ShowTab("profiles") end } })
-    p:Col(2)
-    p:Section("On your desktop")
-    p:Note("Open KutzUI Companion, select your game folder, and connect a cr0m key. Start watches game saves; Pause stops watching. Keys never belong in addon settings.", 5)
-    p:Note("Uploads follow /reload or logout. The companion keeps the latest snapshot through connection failures. Windows sign-in startup is optional and never enabled by installing the addon.", 5)
-    p:Section("Upgrading")
-    p:Note("Replace addon folders and keep WTF untouched. Restart the game after installing new addons. KutzUIDB and KutzInventoryDB names are unchanged.", 4)
-end
+M.builders.package = BuildPackagePage

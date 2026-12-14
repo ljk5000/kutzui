@@ -110,18 +110,25 @@ local function BuildCombatPage()
         end,
         { tip = "Blizzard's choices change only how Blizzard's lines look (Apply reloads the interface once - the game only takes new combat log settings while it loads). Best settings: timestamps, short lines, everyone coloured by who they are with your own gold colour, whole lines in the colour of whoever did it, spell names and numbers in their school's colour, raid markers, no brackets. KutzUI log: our own window in the same place - a log of your casts and of hits on you, your target and your pet, plus damage / healing / taken / deaths bars from Blizzard's damage meter data." })
     local status = p:Note("", 2)
-    p.refreshers[#p.refreshers + 1] = function()
-        if viewPick ~= ns.CLView() and ns.CLViewNeedsReload(viewPick) then
-            status:SetText("|cffffd24aNot applied yet.|r Press Apply: the interface reloads once and Blizzard's log then uses these settings.")
-        else
-            status:SetText(ns.CLViewStatus())
-        end
-    end
-    p:Buttons({ { text = "Apply (reloads)", w = 150, click = function()
+    local applyBtn
+    local applyBtns = p:Buttons({ { text = "Apply (reloads)", w = 156, click = function()
         if viewPick == ns.CLView() and not ns.CLViewNeedsReload(viewPick) then return end
         local ok, why = ns.CLApplyView(viewPick)
         if not ok then ns.Print("Combat log: " .. tostring(why) .. ".") end
     end, tip = "Puts the chosen settings into Blizzard's combat log and reloads the interface so the game applies them. Your own settings were copied the first time, so 'as I set it up myself' brings them back." } })
+    applyBtn = applyBtns[1]
+    p.refreshers[#p.refreshers + 1] = function()
+        local needsReload = viewPick ~= ns.CLView() and ns.CLViewNeedsReload(viewPick)
+        if needsReload then
+            status:SetText("|cffffd24aNot applied yet.|r Press Apply: the interface reloads once and Blizzard's log then uses these settings.")
+        else
+            status:SetText(ns.CLViewStatus())
+        end
+        if applyBtn then
+            applyBtn:SetVariant(needsReload and "primary" or "default")
+            applyBtn:SetKitEnabled(needsReload, "This combat log view is already active.")
+        end
+    end
     p:Note("The game seals the words of Blizzard's lines from addons and won't let addons read the real combat log, so KutzUI's log is built from what addons can see: it can't say who hit you or with what, and the game may hide numbers in combat (they still show). Line colours of Blizzard's log: right-click the General chat tab > Settings > Combat.", 3)
     p:Buttons({ { text = "Reset combat log settings", w = 220, click = function()
         ns.ResetCLSettings(); ns.RestyleCombatLog(); ns.RefreshCombatView()
@@ -204,13 +211,19 @@ local function BuildChatPage()
     p:Section("Copy chat")
     p:Check("Show a copy button on chat windows",
         function() return ns.ChatCopyButtonEnabled() end,
-        function(v) M.DB.chatCopyButton = v and true or false end,
+        function(v)
+            M.DB.chatCopyButton = v and true or false
+            if ns.RefreshChatCopy then ns.RefreshChatCopy() end
+        end,
         "A small 'copy' button appears in the top-right corner of a chat window while the mouse is over it. It opens the chat as text you can select and copy. Also: /kutz copy.")
     p:Slider("Chat history (lines)", 128, 1000,
         function() return M.DB.chatHistoryLines or 128 end,
-        function(v) M.DB.chatHistoryLines = (v ~= 128) and v or nil end,
-        { wheel = 10, tip = "How many lines each chat window remembers (and the copy window can show). Blizzard's normal is 128. Going back to 128 takes effect after a reload." })
-    p:Buttons({ { text = "Open the copy window", w = 190, click = function() ns.ChatCopyOpen() end,
+        function(v)
+            M.DB.chatHistoryLines = (v ~= 128) and v or nil
+            if ns.SyncChatCopy then ns.SyncChatCopy() end
+        end,
+        { wheel = 10, tip = "How many lines each chat window remembers (and the copy window can show). Blizzard's normal is 128. Takes effect immediately." })
+    p:Buttons({ { text = "Open the copy window", w = 196, icon = "copy", click = function() ns.ChatCopyOpen() end,
         tip = "Copy the chat tab you are looking at." } })
 
     p:Col(2)

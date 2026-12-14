@@ -136,41 +136,38 @@ local function BuildSoundAdvancedPage()
 
     p:Col(2)
     p:Section("Any game setting")
-    local f, x, y, w = p.frame, p:X(), p:Y(), p.colW
-    local nameLabel = M.Text(f, 11, "LEFT", M.GREY); nameLabel:SetPoint("TOPLEFT", x, y); nameLabel:SetText("Setting name (for example nameplateMaxDistance)")
-    local nameBox, nameHolder = M.MakeEditBox(f, w); nameHolder:SetPoint("TOPLEFT", x, y - 16)
-    local valueLabel = M.Text(f, 11, "LEFT", M.GREY); valueLabel:SetPoint("TOPLEFT", x, y - 52); valueLabel:SetText("New value")
-    local valueBox, valueHolder = M.MakeEditBox(f, w); valueHolder:SetPoint("TOPLEFT", x, y - 68)
-    local result = M.Text(f, 11, "LEFT", M.WHITE); result:SetPoint("TOPLEFT", x, y - 134); result:SetWidth(w); result:SetWordWrap(true)
+    local f, x, y, w = p.frame, p:X(), p:Y(), p:W()
+    local nameLabel = M.Text(f, M.Kit.SMALL, "LEFT", M.GREY); nameLabel:SetPoint("TOPLEFT", x, y); nameLabel:SetText("Setting name (e.g. nameplateMaxDistance)")
+    local nameBox, nameHolder = M.MakeEditBox(f, w, { placeholder = "CVar name" }); nameHolder:SetPoint("TOPLEFT", x, y - 16)
+    local valueLabel = M.Text(f, M.Kit.SMALL, "LEFT", M.GREY); valueLabel:SetPoint("TOPLEFT", x, y - 50); valueLabel:SetText("New value")
+    local valueBox, valueHolder = M.MakeEditBox(f, w, { placeholder = "Value" }); valueHolder:SetPoint("TOPLEFT", x, y - 66)
+    local result = M.Text(f, M.Kit.SMALL, "LEFT", M.WHITE); result:SetPoint("TOPLEFT", x, y - 134); result:SetWidth(w); result:SetWordWrap(true)
     result:SetText("Type a name and press Look up to see what it is set to.")
 
     local function Describe(name)
         if name == "" then result:SetText("Type a setting name first."); return false end
         if not GS.Exists(name) then result:SetText("The game has no setting called '" .. name .. "'."); return false end
         local default = _G.GetCVarDefault and select(2, pcall(GetCVarDefault, name)) or "?"
-        result:SetText(name .. " is " .. tostring(GetCVar(name)) .. "   (the game's own default: " .. tostring(default) .. ")")
+        result:SetText(name .. " is " .. tostring(GetCVar(name)) .. "   (default: " .. tostring(default) .. ")")
         return true
     end
-    local look = M.Btn(f, "Look up", 90, 24, function()
+    local look = M.Btn(f, "Look up", 88, 24, function()
         local name = strtrim(nameBox:GetText())
         if Describe(name) then valueBox:SetText(tostring(GetCVar(name))) end
-    end)
-    look:SetPoint("TOPLEFT", x, y - 100)
-    M.Tip(look, "Shows the setting's current value and the game's default for it, and fills the value box.")
-    local apply = M.Btn(f, "Set", 70, 24, function()
+    end, { icon = "search", tip = "Shows the setting's current value and the game's default for it, and fills the value box." })
+    look:SetPoint("TOPLEFT", x, y - 98)
+    local apply = M.Btn(f, "Set", 56, 24, function()
         local name = strtrim(nameBox:GetText())
         if Describe(name) then GS.Set(name, valueBox:GetText()); Describe(name) end
-    end)
-    apply:SetPoint("TOPLEFT", x + 98, y - 100)
-    M.Tip(apply, "Writes the value you typed. Some settings need a /reload or are locked while you are in combat.")
-    local reset = M.Btn(f, "Back to default", 130, 24, function()
+    end, { variant = "primary", tip = "Writes the value you typed. Some settings need a /reload or are locked while you are in combat." })
+    apply:SetPoint("TOPLEFT", x + 94, y - 98)
+    local reset = M.Btn(f, "Default", 88, 24, function()
         local name = strtrim(nameBox:GetText())
         if Describe(name) and _G.GetCVarDefault then GS.Set(name, GetCVarDefault(name)); Describe(name) end
-    end)
-    reset:SetPoint("TOPLEFT", x + 176, y - 100)
-    M.Tip(reset, "Puts the setting back to the game's own default value.")
+    end, { variant = "ghost", tip = "Puts the setting back to the game's own default value." })
+    reset:SetPoint("TOPLEFT", x + 156, y - 98)
     p:Advance(176)
-    p:Note("These are the game's own settings, so a wrong value can make things look odd. \"Back to default\" always undoes it.", 3)
+    p:Note("These are the game's own settings, so a wrong value can make things look odd. \"Default\" always undoes it.", 3)
 end
 
 M.GS = GS

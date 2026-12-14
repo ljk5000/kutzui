@@ -330,27 +330,24 @@ local function BuildCastPage()
         function(k) M.DB.castShape = (k ~= "square") and k or nil; M.L.ApplyCastTextures() end,
         { tip = "The outline of the bars. Rounded shapes use picture files, so after an update that adds them the game needs a full restart (not just /reload) to see them." })
 
-    local textures = ns.TextureList()
-    local function TextureCycler(unit, label, key)
-        p:Cycler(label, textures,
+    local rawTextures = ns.TextureList()
+    local textures = {}
+    for i = 1, #rawTextures do
+        textures[i] = { key = rawTextures[i].key, name = rawTextures[i].name, texture = rawTextures[i].path }
+    end
+    local function TexturePicker(unit, label, key)
+        p:Dropdown(label, textures,
             function() return ns.CastTextureKey(unit) end,
             function(k) M.DB[key] = k; M.L.ApplyCastTextures() end,
             { tip = "Pick a texture for this bar. The 'Kutz' ones are mine; the 'Blizzard' ones come with the game; others appear if another addon adds textures via SharedMedia.",
-              makePreview = function(parent, x, y, w)
-                  local bar = CreateFrame("StatusBar", nil, parent)
-                  bar:SetSize(w, 14)
-                  bar:SetPoint("TOPLEFT", x, y)
-                  bar:SetMinMaxValues(0, 1); bar:SetValue(0.65)
-                  local bg = M.Fill(bar, "BACKGROUND", 0, 0, 0, 0.7); bg:SetAllPoints()
-                  return function(item)
-                      bar:SetStatusBarTexture(item.path)
-                      local hex = M.L.CastColorHex(unit)
-                      bar:SetStatusBarColor(M.HexToRGB(hex))
-                  end
+              popoverWidth = 260,
+              previewTint = function()
+                  local r, g, b = M.HexToRGB(M.L.CastColorHex(unit))
+                  return { r, g, b, 1 }
               end })
     end
-    TextureCycler("player", "Your cast bar texture", "castTexPlayer")
-    TextureCycler("target", "Target's cast bar texture", "castTexTarget")
+    TexturePicker("player", "Your cast bar texture", "castTexPlayer")
+    TexturePicker("target", "Target's cast bar texture", "castTexTarget")
 
     p:Col(2)
     p:Section("Colour")
