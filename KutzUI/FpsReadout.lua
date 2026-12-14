@@ -36,16 +36,19 @@ function ns.FpsOption(name)
 end
 
 local dirty = true
+local Sync
 
 function ns.SetFpsOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
     dirty = true
+    if Sync then Sync() end
 end
 
 function ns.ResetFpsSettings()
     if not KutzUIDB then return end
     for name in pairs(DEFAULTS) do KutzUIDB[name] = nil end
     dirty = true
+    if Sync then Sync() end
 end
 
 local frame = CreateFrame("Frame", "KutzFpsReadout", UIParent)
@@ -54,14 +57,15 @@ frame:SetFrameStrata("MEDIUM")
 frame:EnableMouse(false)
 frame.text = frame:CreateFontString(nil, "OVERLAY")
 frame.text:SetAllPoints(frame)
-frame.size, frame.placeKey = 0, ""
+frame.size = 0
+local lastPlace, lastX, lastY, lastCluster
+local lastFps, lastMs
 
 local function Place()
     local place, x, y = ns.FpsOption("fpsPlace"), ns.FpsOption("fpsX"), ns.FpsOption("fpsY")
     local cluster = (place == "minimap") and _G.MinimapCluster or nil
-    local key = place .. "|" .. x .. "|" .. y .. "|" .. tostring(cluster)
-    if frame.placeKey == key then return end
-    frame.placeKey = key
+    if lastPlace == place and lastX == x and lastY == y and lastCluster == cluster then return end
+    lastPlace, lastX, lastY, lastCluster = place, x, y, cluster
     frame:ClearAllPoints()
     if place == "topleft" then
         frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 6 + x, -6 + y)
@@ -82,36 +86,53 @@ end
 local function Update()
     local show = ns.FpsOption("fpsShow")
     frame:SetShown(show)
-    if not show then return end
-    if dirty then
+    if not show then
+        ns.Ticker.Remove("fpsreadout")
+        return
+    end
+    if dirty or (lastPlace == "minimap" and not lastCluster and _G.MinimapCluster) then
         dirty = false
         Place()
         local size = ns.FpsOption("fpsSize")
         if frame.size ~= size then
             frame.size = size
+            frame:SetSize(math.max(150, math.ceil(size * 14)), math.max(14, size + 4))
             ns.StyleText(frame.text, size)
         end
         frame:SetAlpha(ns.FpsOption("fpsAlpha") / 100)
         frame.text:SetTextColor(0.85, 0.87, 0.92)
     end
-    Place()                                   -- cheap; also notices the minimap appearing late
     local fps = GetFramerate and GetFramerate() or 0
     local _, _, home, world = GetNetStats()
     local ms = (world and world > 0) and world or home or 0
-    frame.text:SetText(string.format("%d fps  %d ms", math.floor(fps + 0.5), math.floor(ms + 0.5)))
+    local f, m = math.floor(fps + 0.5), math.floor(ms + 0.5)
+    if f ~= lastFps or m ~= lastMs then
+        lastFps, lastMs = f, m
+        frame.text:SetFormattedText("%d fps  %d ms", f, m)
+    end
 end
 
-local acc = 0
-frame:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.5 and not dirty then return end
-    acc = 0
-    local ok, err = pcall(Update)
-    if not ok and not ns.fpsErrored then
-        ns.fpsErrored = true
-        ns.Print("fps readout error (please report): " .. tostring(err))
+Sync = function()
+    if ns.FpsOption("fpsShow") then
+        ns.Ticker.Add("fpsreadout", 0.5, Update)
+        ns.Ticker.Wake("fpsreadout")
+    else
+        frame:Hide()
+        ns.Ticker.Remove("fpsreadout")
     end
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
+ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
+ev:RegisterEvent("UI_SCALE_CHANGED")
+ev:SetScript("OnEvent", function()
+    dirty = true
+    if ns.FpsOption("fpsShow") then ns.Ticker.Wake("fpsreadout") end
 end)
+
+Sync()
 
 ns.RegisterDebug(function()
     local fps = GetFramerate and GetFramerate() or 0

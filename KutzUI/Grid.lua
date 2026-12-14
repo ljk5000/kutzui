@@ -17,9 +17,18 @@ local GRID = 32
 
 local grid
 local lines = {}
+local used = 0
 
 local function Line(parent, vertical, offset, r, g, b, a)
-    local t = parent:CreateTexture(nil, "BACKGROUND")
+    used = used + 1
+    local t = lines[used]
+    if not t then
+        t = parent:CreateTexture(nil, "BACKGROUND")
+        lines[used] = t
+    else
+        t:ClearAllPoints()
+    end
+    t:SetSize(1, 1)
     t:SetColorTexture(r, g, b, a)
     if vertical then
         t:SetWidth(1)
@@ -30,11 +39,11 @@ local function Line(parent, vertical, offset, r, g, b, a)
         t:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 0, offset)
         t:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, offset)
     end
-    lines[#lines + 1] = t
+    t:Show()
 end
 
 local function Build()
-    for i = #lines, 1, -1 do lines[i]:Hide(); lines[i] = nil end
+    used = 0
     local w, h = UIParent:GetWidth(), UIParent:GetHeight()
     local cx, cy = w / 2, h / 2
 
@@ -57,6 +66,7 @@ local function Build()
         end
         k = k + 1
     end
+    for i = used + 1, #lines do lines[i]:Hide() end
 end
 
 local function Create()

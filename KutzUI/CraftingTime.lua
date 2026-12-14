@@ -40,9 +40,31 @@ local function Time(seconds)
     local s = math.max(0, math.ceil(seconds))
     return string.format("%d:%02d", math.floor(s / 60), s % 60)
 end
-local function Update()
+local Update
+local elapsed = 0
+local function OnUpdate(_, dt)
+    elapsed = elapsed + dt
+    if elapsed < 0.1 then return end
+    elapsed = 0
+    Update()
+end
+local function SyncRunner()
+    if batch then
+        runner:SetScript("OnUpdate", OnUpdate)
+        runner:Show()
+    else
+        elapsed = 0
+        runner:SetScript("OnUpdate", nil)
+        runner:Hide()
+    end
+end
+Update = function()
     local page = Page()
-    if not page then if label then label:Hide() end; return end
+    if not page then
+        if label then label:Hide() end
+        SyncRunner()
+        return
+    end
     if owner ~= page then
         if label then label:Hide() end
         owner = page
@@ -61,17 +83,21 @@ local function Update()
         label:SetText(string.format("%d / %d crafts remaining - %s left", batch.left, batch.total, Time(remaining)))
     else
         local id = Selected(page)
-        if not id then label:SetText(""); return end
+        if not id then label:SetText(""); SyncRunner(); return end
         local count, maximum = Counts(page)
         local duration = Duration(id)
         label:SetText(string.format("Create: %d crafts - %s   |   Create All: %d crafts - %s",
             count, Time(duration and count * duration), maximum, Time(duration and maximum * duration)))
     end
+    SyncRunner()
 end
 local events = CreateFrame("Frame")
 events:RegisterEvent("TRADE_SKILL_CRAFT_BEGIN")
 events:RegisterEvent("TRADE_SKILL_CLOSE")
 events:RegisterEvent("TRADE_SKILL_SHOW")
+events:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
+events:RegisterEvent("TRADE_SKILL_DATA_SOURCE_CHANGED")
+events:RegisterEvent("BAG_UPDATE_DELAYED")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_DELAYED", "player")
@@ -80,10 +106,7 @@ events:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
 events:SetScript("OnEvent", function(_, event, unit, castGUID, spellID)
-    if event == "TRADE_SKILL_CLOSE" then batch = nil; runner:Hide()
-    elseif event == "TRADE_SKILL_SHOW" then runner:Show()
-    elseif event == "ADDON_LOADED" then
-        if Page() then runner:Show() end
+    if event == "TRADE_SKILL_CLOSE" then batch = nil
     elseif event == "TRADE_SKILL_CRAFT_BEGIN" then
         local page = Page()
         local id = Number(unit)
@@ -118,14 +141,6 @@ events:SetScript("OnEvent", function(_, event, unit, castGUID, spellID)
             end
         end
     end
-    Update()
-end)
--- Discovery only while the profession window is open; no Blizzard scripts modified.
-local elapsed = 0
-runner:SetScript("OnUpdate", function(_, dt)
-    elapsed = elapsed + dt
-    if elapsed < 0.1 then return end
-    elapsed = 0
     Update()
 end)
 end)

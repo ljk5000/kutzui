@@ -209,10 +209,12 @@ local cache, profession, selected, quantity, plan, missing = {}, nil, nil, nil, 
 local dirty, opened, run, autoRefused, refreshing = true, false, nil, false, false
 local stockDirty, requested, maximum, useful = true, nil, 0, false
 local held, strip, label, button, owner, amount, capacity, settingAmount
-local Update
+local Update, Click
 local runner = CreateFrame("Frame")
 runner:Hide()
-local function Message(text) print("KutzUI: " .. text) end
+local function Message(text)
+    if ns.Print then ns.Print(text) else print("KutzUI: " .. text) end
+end
 local function Cancel()
     if run then run = nil; dirty = true; stockDirty = true; Message("sub-assembly run stopped") end
 end
@@ -239,6 +241,7 @@ local function EnsureStrip(page)
     button = CreateFrame("Button", nil, strip, "UIPanelButtonTemplate")
     button:SetPoint("RIGHT", strip, "RIGHT", 0, 0)
     button:SetSize(220, 24)
+    button:SetScript("OnClick", function() Click() end)
     amount = CreateFrame("EditBox", nil, strip, "InputBoxTemplate")
     amount:SetSize(50, 22)
     amount:SetPoint("RIGHT", button, "LEFT", -12, 0)
@@ -333,7 +336,7 @@ local function Start(page, automatic)
         else Message("cannot start crafting (CraftRecipe unavailable or failed)"); Cancel() end
     end
 end
-local function Click()
+Click = function()
     local previous = run
     if not run and amount then requested = ReadAmount() or quantity; dirty = true end
     Update()
@@ -406,7 +409,6 @@ Update = function()
         dirty = false
     end
     EnsureStrip(page)
-    button:SetScript("OnClick", Click)
     Paint()
 end
 local events = CreateFrame("Frame")
@@ -419,7 +421,8 @@ for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
     "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do events:RegisterUnitEvent(event, "player") end
 events:SetScript("OnEvent", function(_, event, unit, castGUID, spellID)
     if event == "TRADE_SKILL_CLOSE" then
-        Cancel(); opened = false; refreshing = false; runner:Hide(); if strip then strip:Hide() end
+        Cancel(); opened = false; refreshing = false; cache = {}; held = nil; plan, missing = {}, {}; useful = false
+        runner:Hide(); if strip then strip:Hide() end
         return
     elseif event == "TRADE_SKILL_DATA_SOURCE_CHANGING" then
         refreshing = true
@@ -462,23 +465,28 @@ runner:SetScript("OnUpdate", function(_, dt)
     if run and run.paused then
         local casting = Invoke(UnitCastingInfo, "player")
         run.pausedFor = casting and 0 or ((run.pausedFor or 0) + delta)
-        if run.pausedFor >= 5 then Message("profession data did not become ready"); Cancel() end
-        Update()
+        if run.pausedFor >= 5 then
+            Message("profession data did not become ready"); Cancel()
+            Update()
+        end
         return
     end
     if run then
+        local changed = false
         run.pausedFor = 0
         run.wait = (run.wait or 0) + delta
         if run.phase == "casting" and not run.began and run.wait >= 1.5 then
             if run.stopping then Cancel()
             elseif run.automatic then Fallback()
             else Message("crafting did not start"); Cancel() end
+            changed = true
         elseif run.phase == "delay" and run.wait >= 0.3 then
             -- A successful final craft can fire before the cast has actually left the unit.
             local ok, casting = pcall(UnitCastingInfo, "player")
             local accessible = not issecretvalue or not issecretvalue(casting)
             if ok and accessible and casting == nil then
-                if run.index == #run.steps then run = nil; stockDirty = true; dirty = true
+                if run.index == #run.steps then
+                    run = nil; stockDirty = true; dirty = true; changed = true
                 else
                     local completed = run.catalog.byID[run.steps[run.index].recipeID]
                     local covered, waiting = Covered(Page(), run.steps[run.index + 1], completed.outputItemID)
@@ -487,10 +495,11 @@ runner:SetScript("OnUpdate", function(_, dt)
                         if autoRefused then run.phase = "click" else Start(Page(), true) end
                     elseif waiting and run.wait < 2 then run.waitingMaterials = true
                     else Message("materials for the next step are missing"); Cancel() end
+                    changed = true
                 end
             end
         end
+        if changed then Update() end
     end
-    Update()
 end)
 end)

@@ -118,98 +118,114 @@ local function Buy(index, amount)
 end
 
 ---------------------------------------------------------------------------
--- The box
+-- The box (built lazily on first Open() so nothing is allocated at login)
 ---------------------------------------------------------------------------
-local box = CreateFrame("Frame", "KutzBuyAmountFrame", UIParent, "BackdropTemplate")
-box:SetSize(220, 120)
-box:SetFrameStrata("DIALOG")
-box:SetClampedToScreen(true)
-box:EnableMouse(true)
-box:Hide()
-if box.SetBackdrop then
-    box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-                      edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    box:SetBackdropColor(0.05, 0.05, 0.07, 0.95)
-    box:SetBackdropBorderColor(0.95, 0.78, 0.30, 1)
-end
-
-box.title = box:CreateFontString(nil, "OVERLAY")
-ns.StyleText(box.title, 12)
-box.title:SetPoint("TOP", 0, -10)
-box.title:SetText("Buy how many?")
-box.title:SetTextColor(1, 0.82, 0)
-
-box.item = box:CreateFontString(nil, "OVERLAY")
-ns.StyleText(box.item, 11)
-box.item:SetPoint("TOP", box.title, "BOTTOM", 0, -4)
-box.item:SetWidth(200)
-box.item:SetWordWrap(false)
-
-local edit = CreateFrame("EditBox", "KutzBuyAmountEdit", box, "InputBoxTemplate")
-edit:SetSize(80, 20)
-edit:SetPoint("TOPLEFT", 22, -50)
-edit:SetAutoFocus(false)
-edit:SetNumeric(true)
-edit:SetMaxLetters(5)
-edit:SetJustifyH("CENTER")
-box.edit = edit
-
-box.max = box:CreateFontString(nil, "OVERLAY")
-ns.StyleText(box.max, 10)
-box.max:SetPoint("LEFT", edit, "RIGHT", 10, 0)
-box.max:SetTextColor(0.75, 0.75, 0.75)
-
-box.total = box:CreateFontString(nil, "OVERLAY")
-ns.StyleText(box.total, 11)
-box.total:SetPoint("TOPLEFT", edit, "BOTTOMLEFT", -6, -6)
-
-local function Button(text, x)
-    local b = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
-    b:SetSize(80, 22)
-    b:SetPoint("BOTTOM", box, "BOTTOM", x, 10)
-    b:SetText(text)
-    return b
-end
-local buyBtn = Button("Buy", -44)
-local cancelBtn = Button("Cancel", 44)
+local box, edit, buyBtn
 
 local function Typed()
-    local n = tonumber(edit:GetText()) or 0
+    local n = tonumber(edit and edit:GetText()) or 0
     return math.max(0, math.floor(n))
 end
 
 local function Refresh()
+    if not box then return end
     local lim = box.index and Limits(box.index)
     if not lim then box:Hide(); return end
-    local n = math.min(Typed(), lim.most)
+    local typed = Typed()
+    local n = math.min(typed, lim.most)
     n = n - n % lim.bundle
-    box.max:SetText(string.format("max %d", lim.most))
-    if Typed() == 0 then
+    box.max:SetFormattedText("max %d", lim.most)
+    if typed == 0 then
         box.total:SetText("Total: -")
     else
-        local extra = (n ~= Typed()) and string.format("  (%d)", n) or ""
+        local extra = (n ~= typed) and string.format("  (%d)", n) or ""
         box.total:SetText("Total: " .. Coins(math.floor(n * lim.perItem + 0.5)) .. extra)
     end
     buyBtn:SetEnabled(n > 0)
 end
 
-local function Close() edit:ClearFocus(); box:Hide() end
+local function Close()
+    if edit then edit:ClearFocus() end
+    if box then box:Hide() end
+end
+
 local function Confirm()
-    local index, n = box.index, Typed()
+    local index, n = box and box.index, Typed()
     Close()
     if index and n > 0 then Buy(index, n) end
 end
 
-edit:SetScript("OnTextChanged", Refresh)
-edit:SetScript("OnEnterPressed", Confirm)
-edit:SetScript("OnEscapePressed", Close)
-buyBtn:SetScript("OnClick", Confirm)
-cancelBtn:SetScript("OnClick", Close)
-box:SetScript("OnHide", function(self) self.index = nil; edit:ClearFocus() end)
+local function EnsureBox()
+    if box then return box end
+    box = CreateFrame("Frame", "KutzBuyAmountFrame", UIParent, "BackdropTemplate")
+    box:SetSize(220, 120)
+    box:SetFrameStrata("DIALOG")
+    box:SetClampedToScreen(true)
+    box:EnableMouse(true)
+    box:Hide()
+    if type(_G.UISpecialFrames) == "table" then
+        table.insert(_G.UISpecialFrames, "KutzBuyAmountFrame")
+    end
+    if box.SetBackdrop then
+        box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                          edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+        box:SetBackdropColor(0.05, 0.05, 0.07, 0.95)
+        box:SetBackdropBorderColor(0.95, 0.78, 0.30, 1)
+    end
+
+    box.title = box:CreateFontString(nil, "OVERLAY")
+    ns.StyleText(box.title, 12)
+    box.title:SetPoint("TOP", 0, -10)
+    box.title:SetText("Buy how many?")
+    box.title:SetTextColor(1, 0.82, 0)
+
+    box.item = box:CreateFontString(nil, "OVERLAY")
+    ns.StyleText(box.item, 11)
+    box.item:SetPoint("TOP", box.title, "BOTTOM", 0, -4)
+    box.item:SetWidth(200)
+    box.item:SetWordWrap(false)
+
+    edit = CreateFrame("EditBox", "KutzBuyAmountEdit", box, "InputBoxTemplate")
+    edit:SetSize(80, 20)
+    edit:SetPoint("TOPLEFT", 22, -50)
+    edit:SetAutoFocus(false)
+    edit:SetNumeric(true)
+    edit:SetMaxLetters(5)
+    edit:SetJustifyH("CENTER")
+    box.edit = edit
+
+    box.max = box:CreateFontString(nil, "OVERLAY")
+    ns.StyleText(box.max, 10)
+    box.max:SetPoint("LEFT", edit, "RIGHT", 10, 0)
+    box.max:SetTextColor(0.75, 0.75, 0.75)
+
+    box.total = box:CreateFontString(nil, "OVERLAY")
+    ns.StyleText(box.total, 11)
+    box.total:SetPoint("TOPLEFT", edit, "BOTTOMLEFT", -6, -6)
+
+    local function Button(text, x)
+        local b = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
+        b:SetSize(80, 22)
+        b:SetPoint("BOTTOM", box, "BOTTOM", x, 10)
+        b:SetText(text)
+        return b
+    end
+    buyBtn = Button("Buy", -44)
+    local cancelBtn = Button("Cancel", 44)
+
+    edit:SetScript("OnTextChanged", Refresh)
+    edit:SetScript("OnEnterPressed", Confirm)
+    edit:SetScript("OnEscapePressed", Close)
+    buyBtn:SetScript("OnClick", Confirm)
+    cancelBtn:SetScript("OnClick", Close)
+    box:SetScript("OnHide", function(self) self.index = nil; edit:ClearFocus() end)
+    return box
+end
 
 local function Open(index, owner)
     local lim = Limits(index)
     if not lim then return end
+    EnsureBox()
     box.index = index
     box.item:SetText(lim.name or "")
     box:ClearAllPoints()
@@ -234,9 +250,13 @@ local function MerchantOwner(owner)
     if type(index) == "number" and index > 0 then return index end
 end
 
+local watchAcc = 0
 local watch = CreateFrame("Frame")
 watch:Hide()
-watch:SetScript("OnUpdate", function()
+watch:SetScript("OnUpdate", function(_, elapsed)
+    watchAcc = watchAcc + elapsed
+    if watchAcc < 0.05 then return end
+    watchAcc = 0
     local split = _G.StackSplitFrame
     if not (On() and split and split:IsShown()) then return end
     local owner = split.owner
@@ -250,12 +270,18 @@ end)
 watch:RegisterEvent("MERCHANT_SHOW")
 watch:RegisterEvent("MERCHANT_CLOSED")
 watch:SetScript("OnEvent", function(self, event)
-    if event == "MERCHANT_SHOW" then self:Show() else self:Hide(); box:Hide() end
+    if event == "MERCHANT_SHOW" then
+        watchAcc = 0
+        self:Show()
+    else
+        self:Hide()
+        if box then box:Hide() end
+    end
 end)
 
 ns.RegisterDebug(function()
     ns.Print(string.format("buy amount: on=%s, box %s, buying %s",
-        tostring(On()), box:IsShown() and "open" or "closed", queue.index and (queue.left .. " more") or "nothing"))
+        tostring(On()), (box and box:IsShown()) and "open" or "closed", queue.index and (queue.left .. " more") or "nothing"))
 end)
 
 end)

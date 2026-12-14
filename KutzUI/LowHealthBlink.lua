@@ -18,6 +18,7 @@ local issecret = issecretvalue or function() return false end
 local SCALE100 = CurveConstants and CurveConstants.ScaleTo100
 
 local CVAR = "doNotFlashLowHealthWarning"
+local CVAR_LOWER = string.lower(CVAR)
 local LOW = 35              -- percent, the same line Blizzard uses
 local BLINKS = 3
 local BLINK_TIME = 0.5      -- seconds per blink (fade in + fade out)
@@ -115,7 +116,10 @@ ev:SetScript("OnEvent", function(_, event, name)
     if event == "PLAYER_ENTERING_WORLD" then ApplyCVar()
     elseif event == "CVAR_UPDATE" then
         -- the game's own checkbox was ticked again: keep ours in charge while our switch is on
-        if name == CVAR and On() and GetCVar(CVAR) ~= "1" then KutzUIDB.lhBlizzWas = nil; ns.SetCVOption("cvLowHealth", false) end
+        if type(name) == "string" and string.lower(name) == CVAR_LOWER and On() and GetCVar(CVAR) ~= "1" then
+            KutzUIDB.lhBlizzWas = nil
+            ns.SetCVOption("cvLowHealth", false)
+        end
         return
     end
     local ok, err = pcall(Check)
