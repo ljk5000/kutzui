@@ -52,11 +52,21 @@ local bars = {}            -- [i] = our frame
 local byMember = {}        -- Blizzard member frame -> our frame
 local pending = false
 
+local PARTY_UNIT = {}
+local MEMBER_KEY = {}
+local BAR_NAME = {}
+for i = 1, SLOTS do
+    PARTY_UNIT[i] = "party" .. i
+    MEMBER_KEY[i] = "MemberFrame" .. i
+    BAR_NAME[i]   = "KutzPartyBars" .. i
+end
+
 local function On() return not (KutzUIDB and KutzUIDB.partyBars == false) end
+local function InGroup() return (_G.IsInGroup and _G.IsInGroup()) and true or false end
 
 local function Member(i)
     local party = _G.PartyFrame
-    local m = party and party["MemberFrame" .. i]
+    local m = party and party[MEMBER_KEY[i]]
     if type(m) == "table" and m.GetObjectType then return m end
 end
 
@@ -83,8 +93,8 @@ end
 -- Our bar for one party slot (out of combat only: it is a protected frame)
 ---------------------------------------------------------------------------
 local function Create(i, member)
-    local unit = "party" .. i
-    local f = CreateFrame("Button", "KutzPartyBars" .. i, member, "SecureUnitButtonTemplate")
+    local unit = PARTY_UNIT[i]
+    local f = CreateFrame("Button", BAR_NAME[i], member, "SecureUnitButtonTemplate")
     f.unit, f.member = unit, member
     f:SetAttribute("unit", unit)
     f:SetAttribute("*type1", "target")
@@ -285,31 +295,44 @@ local function Update(f)
     end
 end
 
-local acc = 0
+local function PartyBarsTick()
+    if not On() or not InGroup() then
+        ns.Ticker.Remove("partybars")
+        return
+    end
+    for i = 1, SLOTS do
+        local f = bars[i]
+        if f and f:IsVisible() then
+            SetReplaced(f.member, true)            -- Blizzard sets some of these back now and then
+            Update(f)
+        end
+    end
+end
+
+local function SyncPartyBars()
+    if On() and InGroup() then
+        if pending or not bars[1] then Apply() end
+        ns.Ticker.Add("partybars", 0.15, PartyBarsTick)
+        ns.Ticker.Wake("partybars")
+    else
+        ns.Ticker.Remove("partybars")
+    end
+end
+
+ns.PartyBarsApply = function()
+    Apply()
+    SyncPartyBars()
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("GROUP_ROSTER_UPDATE")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:SetScript("OnEvent", function(_, event)
-    if event ~= "GROUP_ROSTER_UPDATE" or pending or not bars[1] then Apply() end
-    acc = 1
-end)
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.1 then return end
-    acc = 0
-    if not On() then return end
-    for i = 1, SLOTS do
-        local f = bars[i]
-        if f and f:IsVisible() then
-            SetReplaced(f.member, true)            -- Blizzard sets some of these back now and then
-            local ok, err = pcall(Update, f)
-            if not ok and not ns.partyBarsErrored then
-                ns.partyBarsErrored = true
-                ns.Print("party bars error (please report): " .. tostring(err))
-            end
-        end
+    if event ~= "GROUP_ROSTER_UPDATE" or pending or not bars[1] then
+        if InGroup() or bars[1] then Apply() end
     end
+    SyncPartyBars()
 end)
 
 ns.RegisterDebug(function()

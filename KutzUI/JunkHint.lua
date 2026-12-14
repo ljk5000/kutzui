@@ -22,16 +22,28 @@ function ns.JHOption(name)
     return v
 end
 
+local dirty = true
+local wasOpen = false
+
 function ns.SetJHOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
+    dirty = true
+    ns.Ticker.Wake("junkhint")
 end
 
 function ns.ResetJHSettings()
     if not KutzUIDB then return end
     for name in pairs(DEFAULTS) do KutzUIDB[name] = nil end
+    dirty = true
+    ns.Ticker.Wake("junkhint")
 end
 
 local issecret = issecretvalue or function() return false end
+
+local BAG_GLOBALS = {}
+for i = 1, 13 do BAG_GLOBALS[i] = "ContainerFrame" .. i end
+
+local priceCache = {}     -- link -> vendor unit price (cached when > 0)
 
 local marks = setmetatable({}, { __mode = "k" })       -- item button -> { holder =, shown = }
 ns.JHMarks = marks
@@ -68,20 +80,17 @@ local function SetMark(button, on)
     if not entry.shown then entry.holder:Show(); entry.shown = true end
 end
 
--- every bag we look at: backpack, the four bag slots and the reagent bag
-local function BagIds()
-    local last = (_G.NUM_BAG_SLOTS or 4) + (_G.NUM_REAGENTBAG_SLOTS or 1)
-    local ids = {}
-    for bag = 0, last do ids[#ids + 1] = bag end
-    return ids
-end
-
--- true when no bag has a free slot
+-- true when no normal bag has a free slot (specialty bags like quiver/soul/herb/reagent have bagType ~= 0)
 local function BagsFull()
     if not (_G.C_Container and C_Container.GetContainerNumFreeSlots) then return false end
-    for _, bag in ipairs(BagIds()) do
-        local free = C_Container.GetContainerNumFreeSlots(bag)
-        if type(free) == "number" and not issecret(free) and free > 0 then return false end
+    local last = (_G.NUM_BAG_SLOTS or 4) + (_G.NUM_REAGENTBAG_SLOTS or 1)
+    for bag = 0, last do
+        local free, bagType = C_Container.GetContainerNumFreeSlots(bag)
+        if type(free) == "number" and not issecret(free) and free > 0 then
+            if bagType == nil or (not issecret(bagType) and bagType == 0) then
+                return false
+            end
+        end
     end
     return true
 end
@@ -93,59 +102,93 @@ local function StackValue(bag, slot)
     local link, count, noValue = info.hyperlink, info.stackCount, info.hasNoValue
     if issecret(link) or issecret(count) or issecret(noValue) then return nil end
     if type(link) ~= "string" or noValue then return nil end
-    local price
-    if _G.C_Item and C_Item.GetItemInfo then
-        price = select(11, C_Item.GetItemInfo(link))
-    elseif _G.GetItemInfo then
-        price = select(11, GetItemInfo(link))
+    local price = priceCache[link]
+    if price == nil then
+        if _G.C_Item and C_Item.GetItemInfo then
+            price = select(11, C_Item.GetItemInfo(link))
+        elseif _G.GetItemInfo then
+            price = select(11, GetItemInfo(link))
+        end
+        if type(price) == "number" and not issecret(price) and price > 0 then
+            priceCache[link] = price
+        else
+            return nil
+        end
     end
-    if type(price) ~= "number" or issecret(price) or price <= 0 then return nil end
     return price * (type(count) == "number" and count or 1)
 end
 
--- set of "bag:slot" keys of the cheapest stacks (empty while there is a free slot)
-local function Cheapest()
-    local picked = {}
+local picked = {}
+local list = {}
+local pool = {}
+local function SortCheapest(a, b)
+    if a.value ~= b.value then return a.value < b.value end
+    return a.key < b.key
+end
+
+-- set of (bag * 100 + slot) keys of the cheapest stacks (empty while there is a free slot)
+local function ComputeCheapest()
+    wipe(picked)
     if not BagsFull() then return picked end
-    local list = {}
-    for _, bag in ipairs(BagIds()) do
+    local count = 0
+    local last = (_G.NUM_BAG_SLOTS or 4) + (_G.NUM_REAGENTBAG_SLOTS or 1)
+    for bag = 0, last do
         local n = C_Container.GetContainerNumSlots(bag) or 0
         for slot = 1, n do
             local value = StackValue(bag, slot)
-            if value then list[#list + 1] = { key = bag .. ":" .. slot, value = value } end
+            if value then
+                count = count + 1
+                local entry = pool[count]
+                if not entry then entry = {}; pool[count] = entry end
+                entry.key = bag * 100 + slot
+                entry.value = value
+                list[count] = entry
+            end
         end
     end
-    table.sort(list, function(a, b)
-        if a.value ~= b.value then return a.value < b.value end
-        return a.key < b.key
-    end)
-    for i = 1, math.min(ns.JHOption("jhCount"), #list) do picked[list[i].key] = true end
+    for i = count + 1, #list do list[i] = nil end
+    table.sort(list, SortCheapest)
+    local limit = math.min(ns.JHOption("jhCount"), count)
+    for i = 1, limit do picked[list[i].key] = true end
     return picked
 end
 
 local bagButtons = {}                                  -- buttons we have marked (to clear them later)
+local seen = {}
 
-local function Tick()
-    local frames = {}
-    if _G.ContainerFrameCombinedBags then frames[#frames + 1] = _G.ContainerFrameCombinedBags end
+local function AnyBagOpen()
+    local cb = _G.ContainerFrameCombinedBags
+    if cb and cb:IsShown() then return true end
     for i = 1, 13 do
-        local f = _G["ContainerFrame" .. i]
-        if f then frames[#frames + 1] = f end
+        local f = _G[BAG_GLOBALS[i]]
+        if f and f:IsShown() then return true end
     end
-    local anyOpen = false
-    for _, frame in ipairs(frames) do
-        if frame:IsShown() then anyOpen = true end
+    return false
+end
+
+local function ApplyContainer(frame)
+    if frame and frame:IsShown() and frame.EnumerateValidItems then
+        for _, button in frame:EnumerateValidItems() do
+            local bag = button.GetBagID and button:GetBagID()
+            local on = (bag ~= nil and picked[bag * 100 + button:GetID()]) and true or false
+            if on then seen[button] = true; bagButtons[button] = true end
+            SetMark(button, on)
+        end
     end
-    local picked = anyOpen and Cheapest() or {}
-    local seen = {}
-    for _, frame in ipairs(frames) do
-        if frame:IsShown() and frame.EnumerateValidItems then
-            for _, button in frame:EnumerateValidItems() do
-                local bag = button.GetBagID and button:GetBagID()
-                local on = (bag ~= nil and picked[bag .. ":" .. button:GetID()]) and true or false
-                if on then seen[button] = true; bagButtons[button] = true end
-                SetMark(button, on)
-            end
+end
+
+local function RunScan(anyOpen)
+    dirty = false
+    if anyOpen then
+        ComputeCheapest()
+    else
+        wipe(picked)
+    end
+    wipe(seen)
+    if anyOpen then
+        ApplyContainer(_G.ContainerFrameCombinedBags)
+        for i = 1, 13 do
+            ApplyContainer(_G[BAG_GLOBALS[i]])
         end
     end
     for button in pairs(bagButtons) do
@@ -155,20 +198,38 @@ local function Tick()
         end
     end
 end
-ns.JHTick = Tick
 
-local acc = 0
+local function Watch()
+    local anyOpen = AnyBagOpen()
+    if anyOpen ~= wasOpen then
+        wasOpen = anyOpen
+        dirty = true
+    end
+    if dirty and (anyOpen or next(bagButtons) ~= nil) then
+        RunScan(anyOpen)
+    end
+end
+
+local function ForceTick()
+    local anyOpen = AnyBagOpen()
+    wasOpen = anyOpen
+    RunScan(anyOpen)
+end
+ns.JHTick = ForceTick
+
 local ev = CreateFrame("Frame")
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.4 then return end
-    acc = 0
-    local ok, err = pcall(Tick)
-    if not ok and not ns.junkHintErrored then
-        ns.junkHintErrored = true
-        ns.Print("junk hint error (please report): " .. tostring(err))
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+ev:SetScript("OnEvent", function()
+    dirty = true
+    if AnyBagOpen() then
+        wasOpen = true
+        RunScan(true)
     end
 end)
+
+ns.Ticker.Add("junkhint", 0.5, Watch)
 
 ns.RegisterDebug(function()
     local n = 0

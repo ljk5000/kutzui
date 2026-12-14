@@ -27,19 +27,32 @@ function ns.ILOption(name)
     return v
 end
 
+local dirtyChar, dirtyBags = true, true
+local wasCharOpen, wasBagOpen = false, false
+
 function ns.SetILOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
+    dirtyChar, dirtyBags = true, true
+    ns.Ticker.Wake("itemlevel")
 end
 
 function ns.ResetILSettings()
     if not KutzUIDB then return end
     for name in pairs(DEFAULTS) do KutzUIDB[name] = nil end
+    dirtyChar, dirtyBags = true, true
+    ns.Ticker.Wake("itemlevel")
 end
 
 local issecret = issecretvalue or function() return false end
 
 local SLOT_NAMES = { "Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet",
                      "Finger0", "Finger1", "Trinket0", "Trinket1", "MainHand", "SecondaryHand" }
+local SLOT_GLOBALS = {}
+local slotCache = {}
+for i = 1, #SLOT_NAMES do SLOT_GLOBALS[i] = "Character" .. SLOT_NAMES[i] .. "Slot" end
+
+local BAG_GLOBALS = {}
+for i = 1, 13 do BAG_GLOBALS[i] = "ContainerFrame" .. i end
 
 local labels = setmetatable({}, { __mode = "k" })      -- item button -> { holder =, text =, link =, shown = }
 
@@ -103,11 +116,19 @@ end
 ---------------------------------------------------------------------------
 -- Character sheet
 ---------------------------------------------------------------------------
-local function DoCharacter(on)
+local function IsCharOpen()
     local sheet = _G.CharacterFrame
-    local active = on and sheet and sheet:IsShown()
-    for _, name in ipairs(SLOT_NAMES) do
-        local button = _G["Character" .. name .. "Slot"]
+    return (sheet and sheet:IsShown()) and true or false
+end
+
+local function DoCharacter(on, charOpen)
+    local active = on and charOpen
+    for i = 1, #SLOT_GLOBALS do
+        local button = slotCache[i]
+        if not button then
+            button = _G[SLOT_GLOBALS[i]]
+            if button then slotCache[i] = button end
+        end
         if button then
             if active and button:IsVisible() then
                 Show(button, GetInventoryItemLink("player", button:GetID()))
@@ -122,6 +143,17 @@ end
 -- Bags
 ---------------------------------------------------------------------------
 local bagButtons = {}                                  -- buttons we have written on (to clear them later)
+local seen = {}
+
+local function AnyBagOpen()
+    local cb = _G.ContainerFrameCombinedBags
+    if cb and cb:IsShown() then return true end
+    for i = 1, 13 do
+        local f = _G[BAG_GLOBALS[i]]
+        if f and f:IsShown() then return true end
+    end
+    return false
+end
 
 local function GearLink(button)
     if not (_G.C_Container and C_Container.GetContainerItemInfo and button.GetBagID) then return nil end
@@ -135,23 +167,22 @@ local function GearLink(button)
     return link
 end
 
-local function DoBags(on)
-    local frames = {}
-    if _G.ContainerFrameCombinedBags then frames[#frames + 1] = _G.ContainerFrameCombinedBags end
-    for i = 1, 13 do
-        local f = _G["ContainerFrame" .. i]
-        if f then frames[#frames + 1] = f end
+local function ScanContainer(frame)
+    if frame and frame:IsShown() and frame.EnumerateValidItems then
+        for _, button in frame:EnumerateValidItems() do
+            seen[button] = true
+            bagButtons[button] = true
+            Show(button, GearLink(button))
+        end
     end
-    local seen = {}
+end
+
+local function DoBags(on)
+    wipe(seen)
     if on then
-        for _, frame in ipairs(frames) do
-            if frame:IsShown() and frame.EnumerateValidItems then
-                for _, button in frame:EnumerateValidItems() do
-                    seen[button] = true
-                    bagButtons[button] = true
-                    Show(button, GearLink(button))
-                end
-            end
+        ScanContainer(_G.ContainerFrameCombinedBags)
+        for i = 1, 13 do
+            ScanContainer(_G[BAG_GLOBALS[i]])
         end
     end
     for button in pairs(bagButtons) do
@@ -162,24 +193,60 @@ local function DoBags(on)
     end
 end
 
-local function Tick()
-    DoCharacter(ns.ILOption("ilChar"))
-    DoBags(ns.ILOption("ilBags"))
-end
-ns.ILTick = Tick
+local function Watch()
+    local charOpen = IsCharOpen()
+    if charOpen ~= wasCharOpen then
+        wasCharOpen = charOpen
+        dirtyChar = true
+    end
+    if dirtyChar and (charOpen or next(labels) ~= nil) then
+        dirtyChar = false
+        DoCharacter(ns.ILOption("ilChar"), charOpen)
+    end
 
-local acc = 0
+    local bagOpen = AnyBagOpen()
+    if bagOpen ~= wasBagOpen then
+        wasBagOpen = bagOpen
+        dirtyBags = true
+    end
+    if dirtyBags and (bagOpen or next(bagButtons) ~= nil) then
+        dirtyBags = false
+        DoBags(ns.ILOption("ilBags"))
+    end
+end
+
+local function ForceTick()
+    dirtyChar, dirtyBags = true, true
+    local charOpen = IsCharOpen()
+    wasCharOpen = charOpen
+    DoCharacter(ns.ILOption("ilChar"), charOpen)
+    dirtyChar = false
+    wasBagOpen = AnyBagOpen()
+    DoBags(ns.ILOption("ilBags"))
+    dirtyBags = false
+end
+ns.ILTick = ForceTick
+
 local ev = CreateFrame("Frame")
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.3 then return end
-    acc = 0
-    local ok, err = pcall(Tick)
-    if not ok and not ns.itemLevelErrored then
-        ns.itemLevelErrored = true
-        ns.Print("item level error (please report): " .. tostring(err))
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+ev:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+ev:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
+ev:SetScript("OnEvent", function(_, event)
+    if event == "BAG_UPDATE_DELAYED" then
+        dirtyBags = true
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "UNIT_INVENTORY_CHANGED" then
+        dirtyChar = true
+    else
+        dirtyChar, dirtyBags = true, true
+    end
+    if (dirtyBags and AnyBagOpen()) or (dirtyChar and IsCharOpen()) then
+        Watch()
     end
 end)
+
+ns.Ticker.Add("itemlevel", 0.5, Watch)
 
 ns.RegisterDebug(function()
     local n = 0

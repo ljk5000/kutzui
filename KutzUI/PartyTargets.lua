@@ -48,17 +48,42 @@ end
 
 function ns.SetPTOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
+    layoutDirty = true
+    ns.Ticker.Wake("partytargets")
 end
 
 function ns.ResetPTSettings()
     if not KutzUIDB then return end
     for name in pairs(DEFAULTS) do KutzUIDB[name] = nil end
+    layoutDirty = true
+    ns.Ticker.Wake("partytargets")
 end
 
 local issecret = issecretvalue or function() return false end
 local BAR_TEXTURE = "Interface\\Buttons\\WHITE8X8"
 local BAR_H = 16
 local SLOTS = 4
+
+local PARTY_UNIT = {}
+local TARGET_UNIT = {}
+local TOT_UNIT = {}
+local MEMBER_KEY = {}
+local TARGET_NAME = {}
+local TOT_NAME = {}
+for i = 1, SLOTS do
+    local u = "party" .. i
+    PARTY_UNIT[i]  = u
+    TARGET_UNIT[i] = u .. "target"
+    TOT_UNIT[i]    = u .. "targettarget"
+    MEMBER_KEY[i]  = "MemberFrame" .. i
+    TARGET_NAME[i] = "KutzPartyTarget" .. i
+    TOT_NAME[i]    = "KutzPartyToT" .. i
+end
+
+local layoutDirty = true
+local function InGroup()
+    return (_G.IsInGroup and _G.IsInGroup()) and true or false
+end
 
 local function Hex(h)
     if type(h) ~= "string" or not h:match("^%x%x%x%x%x%x$") then return 1, 1, 1 end
@@ -147,26 +172,29 @@ ns.PTSlots = slots
 ---------------------------------------------------------------------------
 -- Placing (outside combat only)
 ---------------------------------------------------------------------------
+local function Shows(frame, unit)
+    if not (frame and frame:IsVisible()) then return false end
+    local u = frame.unit
+    return type(u) == "string" and not issecret(u) and u == unit
+end
+
 -- the party frame on screen that shows `unit` (classic or raid-style), or nil
 local function FrameFor(unit)
-    local function Shows(frame)
-        if not (frame and frame:IsVisible()) then return false end
-        local u = frame.unit
-        return type(u) == "string" and not issecret(u) and u == unit
-    end
     local party = _G.PartyFrame
     if party then
         for i = 1, SLOTS do
-            local f = party["MemberFrame" .. i]
-            if Shows(f) then
+            local f = party[MEMBER_KEY[i]]
+            if Shows(f, unit) then
                 return (ns.PartyBarOf and ns.PartyBarOf(f)) or f     -- KutzUI's wider bars stick out further: go after them
             end
         end
     end
     local compact = _G.CompactPartyFrame
     if compact and compact.memberUnitFrames then
-        for _, f in ipairs(compact.memberUnitFrames) do
-            if Shows(f) then return f end
+        local frames = compact.memberUnitFrames
+        for i = 1, #frames do
+            local f = frames[i]
+            if Shows(f, unit) then return f end
         end
     end
     return nil
@@ -189,54 +217,82 @@ local function Arm(bar, anchor, gap, width)             -- on: placed, and shown
 end
 
 local function Layout()
-    if InCombatLockdown() then return false end
+    if InCombatLockdown() then layoutDirty = true; return false end
+    layoutDirty = false
     local wantTarget, wantToT = ns.PTOption("ptTarget"), ns.PTOption("ptToT")
     local gap, width = ns.PTOption("ptGap"), ns.PTOption("ptWidth")
     for i = 1, SLOTS do
-        local unit = "party" .. i
+        local unit = PARTY_UNIT[i]
+        local anchor = FrameFor(unit)
         local s = slots[i]
-        if not s then
-            s = { target = MakeBar("KutzPartyTarget" .. i, unit .. "target", "target"),
-                  tot    = MakeBar("KutzPartyToT" .. i, unit .. "targettarget", "tot") }
+        if not s and anchor then
+            s = { target = MakeBar(TARGET_NAME[i], TARGET_UNIT[i], "target"),
+                  tot    = MakeBar(TOT_NAME[i], TOT_UNIT[i], "tot") }
             slots[i] = s
         end
-        local anchor = FrameFor(unit)
-        if anchor and wantTarget then Arm(s.target, anchor, gap, width) else Park(s.target) end
-        -- the second bar always sits in the second place when both are on (with no target there is
-        -- no target's target either, so it never floats on its own)
-        if anchor and wantToT then Arm(s.tot, wantTarget and s.target or anchor, gap, width) else Park(s.tot) end
+        if s then
+            if anchor and wantTarget then Arm(s.target, anchor, gap, width) else Park(s.target) end
+            -- the second bar always sits in the second place when both are on (with no target there is
+            -- no target's target either, so it never floats on its own)
+            if anchor and wantToT then Arm(s.tot, wantTarget and s.target or anchor, gap, width) else Park(s.tot) end
+        end
     end
     return true
 end
 ns.PTLayout = Layout
 
 ---------------------------------------------------------------------------
--- Driving it
+-- Driving it (paused completely when solo)
 ---------------------------------------------------------------------------
-local function Tick()
-    if not InCombatLockdown() then Layout() end
-    for _, s in ipairs(slots) do
-        for _, bar in ipairs({ s.target, s.tot }) do
-            if bar.watched and UnitExists(bar.unit) then pcall(FillBar, bar) end
+local function UpdateBar(bar)
+    if bar.watched and UnitExists(bar.unit) then pcall(FillBar, bar) end
+end
+
+local function RefreshBars()
+    if layoutDirty and not InCombatLockdown() then Layout() end
+    for i = 1, SLOTS do
+        local s = slots[i]
+        if s then
+            UpdateBar(s.target)
+            UpdateBar(s.tot)
         end
     end
 end
+
+-- Direct entry point (used by tests and manual refreshes)
+local function Tick()
+    layoutDirty = true
+    RefreshBars()
+end
 ns.PTTick = Tick
 
-local acc = 0
+local function SyncGroupState()
+    if InGroup() then
+        layoutDirty = true
+        if not InCombatLockdown() then Layout() end
+        ns.Ticker.Add("partytargets", 0.15, RefreshBars)
+        ns.Ticker.Wake("partytargets")
+    else
+        ns.Ticker.Remove("partytargets")
+        if slots[1] and not InCombatLockdown() then Layout() end
+    end
+end
+
 local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("GROUP_ROSTER_UPDATE")
-ev:RegisterEvent("UNIT_TARGET")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
-ev:SetScript("OnEvent", function() acc = 1 end)        -- refresh on the next frame
-ev:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 0.1 then return end
-    acc = 0
-    local ok, err = pcall(Tick)
-    if not ok and not ns.partyTargetsErrored then
-        ns.partyTargetsErrored = true
-        ns.Print("party targets error (please report): " .. tostring(err))
+ev:RegisterUnitEvent("UNIT_TARGET", "party1", "party2", "party3", "party4")
+ev:SetScript("OnEvent", function(_, event)
+    if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+        SyncGroupState()
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if layoutDirty then
+            Layout()
+            if InGroup() then ns.Ticker.Wake("partytargets") end
+        end
+    elseif event == "UNIT_TARGET" then
+        if InGroup() then RefreshBars() end
     end
 end)
 
