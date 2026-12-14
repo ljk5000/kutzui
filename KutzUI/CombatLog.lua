@@ -32,11 +32,15 @@ function ns.CombatLogTextAlpha() return TextAlpha() end      -- (the damage mete
 local HIDE_TAB    = true
 local LOCK_RESIZE = true
 
+local issecret = issecretvalue or function() return false end
+
 local showTab = false        -- session-only, toggled with /kutz tab
 local warnedDocked = false
+local stripped = setmetatable({}, { __mode = "k" })   -- frame -> true (avoid GetRegions table alloc every 1s)
 
 local function StripRegions(frame)
-    if not frame or not frame.GetRegions then return end
+    if not frame or not frame.GetRegions or stripped[frame] then return end
+    stripped[frame] = true
     local regions = { frame:GetRegions() }
     for i = 1, #regions do
         local r = regions[i]
@@ -56,9 +60,13 @@ local BG_PAD = 4          -- how far the log's own dark background sticks out pa
 
 local function PlaceQuickBar(qb, cl)
     local l, r = cl:GetLeft(), cl:GetRight()
-    if not l or not r then return end
-    local _, rel = qb:GetPoint(1)
-    if rel == UIParent and qb.kutzL == l and qb.kutzR == r then return end       -- already placed
+    if type(l) ~= "number" or type(r) ~= "number" or issecret(l) or issecret(r) then return end
+    local point, rel, _, x, y = qb:GetPoint(1)
+    if point == "BOTTOMLEFT" and rel == UIParent and qb.kutzL == l and qb.kutzR == r
+        and type(x) == "number" and type(y) == "number" and not issecret(x) and not issecret(y)
+        and math.abs(x - (l - BG_PAD)) < 0.5 and math.abs(y) < 0.5 then
+        return
+    end
     qb.kutzL, qb.kutzR = l, r
     -- exactly as wide as the log's background, so the two line up on both sides
     qb:ClearAllPoints()
@@ -75,7 +83,7 @@ local function AlignButtons(qb)
     local b = _G.CombatLogQuickButtonFrameButton1
     if not b then return end
     local point, rel, relPoint, x = b:GetPoint(1)
-    if point == "LEFT" and rel == qb and x ~= TEXT_INSET then
+    if point == "LEFT" and rel == qb and not issecret(x) and x ~= TEXT_INSET then
         b:SetPoint("LEFT", qb, relPoint or "LEFT", TEXT_INSET, 0)
     end
 end
@@ -83,8 +91,9 @@ end
 -- the log must not run underneath the bar: lift it if its bottom edge is lower than the bar's top
 local function KeepAboveBar(cl)
     local bottom = cl:GetBottom()
-    if not bottom or bottom >= BAR_H - 0.5 or cl:GetNumPoints() ~= 1 then return end
+    if type(bottom) ~= "number" or issecret(bottom) or bottom >= BAR_H - 0.5 or cl:GetNumPoints() ~= 1 then return end
     local point, rel, relPoint, x, y = cl:GetPoint(1)
+    if type(y) ~= "number" or issecret(y) then return end
     cl:SetPoint(point, rel, relPoint, x, y + (BAR_H - bottom))
 end
 
@@ -149,10 +158,10 @@ local function Style()
     local replaced = (ns.CombatLogSwapped and ns.CombatLogSwapped()) or (ns.KutzLogActive and ns.KutzLogActive())
     cl:SetAlpha(replaced and 0 or textAlpha)
 
-    -- filter buttons: flush with the bottom of the screen
+    -- filter buttons: flush with the bottom of the screen (only when undocked)
     local quickBar = _G.CombatLogQuickButtonFrame_Custom
-    if quickBar and not InCombatLockdown() then
-        if not cl.isDocked then KeepAboveBar(cl) end
+    if quickBar and not InCombatLockdown() and not cl.isDocked then
+        KeepAboveBar(cl)
         PlaceQuickBar(quickBar, cl)
         AlignButtons(quickBar)
     end
@@ -213,30 +222,18 @@ function ns.RestyleCombatLog()
 end
 
 -- Fast poller: Blizzard re-shows the text box whenever chat is opened or faded.
-local fastAcc = 0
-local fast = CreateFrame("Frame")
-fast:SetScript("OnUpdate", function(_, elapsed)
-    fastAcc = fastAcc + elapsed
-    if fastAcc < 0.25 then return end
-    fastAcc = 0
+local function HushTick()
     local cl = _G.ChatFrame2
-    if cl then pcall(Hush, cl) end
-end)
+    if cl then Hush(cl) end
+end
+ns.Ticker.Add("clog_hush", 0.25, HushTick)
 
 -- Poller: about once a second, out of combat.
-local acc = 0
-local follower = CreateFrame("Frame")
-follower:SetScript("OnUpdate", function(_, elapsed)
-    acc = acc + elapsed
-    if acc < 1 then return end
-    acc = 0
+local function StyleTick()
     if InCombatLockdown() then return end
-    local ok, err = pcall(Style)
-    if not ok and not ns.combatLogErrored then
-        ns.combatLogErrored = true
-        ns.Print("combat log style error (please report): " .. tostring(err))
-    end
-end)
+    Style()
+end
+ns.Ticker.Add("clog_style", 1.0, StyleTick)
 
 ---------------------------------------------------------------------------
 -- Slash commands

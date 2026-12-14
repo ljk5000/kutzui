@@ -79,7 +79,9 @@ function ns.CLPrepareDefaultTabs()
 end
 local routing = CreateFrame("Frame")
 routing:RegisterEvent("PLAYER_LOGOUT")
-routing:SetScript("OnEvent", function() ns.CLPrepareDefaultTabs() end)
+routing:SetScript("OnEvent", function()
+    if ns.CLView() ~= "own" then ns.CLPrepareDefaultTabs() end
+end)
 
 -- the settings that read best: short text, timestamps, names coloured by who they are (with a
 -- colour of your own for you), the whole line in the colour of whoever did it, spell names and
@@ -164,6 +166,7 @@ function ns.CLPresetActive(view)
         for k, v in pairs(d) do if s[k] ~= v then return false end end
         return true
     elseif view == "own" then
+        if KutzUIDB and KutzUIDB.clogRoutingBackup then return false end
         local b = KutzUIDB and KutzUIDB.clogBlizzBackup
         if not b then return true end                  -- never changed
         local bs = b[1] and b[1].settings
@@ -184,11 +187,18 @@ end
 function ns.CLApplyView(view, noReload)
     if not VIEWS[view] or not KutzUIDB then return false, "unknown choice" end
     KutzUIDB.clogView = view
+    if ns.SyncKutzLogFeed then ns.SyncKutzLogFeed() end
+    if ns.SyncKutzLog then ns.SyncKutzLog() end
     if view == "kutz" or not ns.CLViewNeedsReload(view) then return true end
     if InCombatLockdown() then return false, "not in combat" end
     local filters = Filters()
     if not filters then return false, "Blizzard's combat log is not loaded yet" end
     Backup(filters)
+    if view == "own" and KutzUIDB.clogRoutingBackup and type(KutzUIDB.clogRoutingBackup.filters) == "table" then
+        _G.Blizzard_CombatLog_Filters.filters = Copy(KutzUIDB.clogRoutingBackup.filters)
+        KutzUIDB.clogRoutingBackup = nil
+        filters = _G.Blizzard_CombatLog_Filters.filters
+    end
     for i, flt in ipairs(filters) do
         if type(flt) == "table" then
             if view == "best" then ApplyBest(flt)

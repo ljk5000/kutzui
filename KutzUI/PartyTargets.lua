@@ -46,6 +46,8 @@ function ns.PTOption(name)
     return v
 end
 
+local layoutDirty = true
+
 function ns.SetPTOption(name, value)
     if KutzUIDB then KutzUIDB[name] = value end
     layoutDirty = true
@@ -80,7 +82,6 @@ for i = 1, SLOTS do
     TOT_NAME[i]    = "KutzPartyToT" .. i
 end
 
-local layoutDirty = true
 local function InGroup()
     return (_G.IsInGroup and _G.IsInGroup()) and true or false
 end

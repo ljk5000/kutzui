@@ -21,7 +21,7 @@ ns.Module("combatlog", function()
 local issecret = issecretvalue or function() return false end
 
 local stats = { passes = 0, hidden = 0 }
-local dirty, installed, needRemove, lastForce = true, false, false, 0
+local dirty, installed, needRemove, removing, lastForce = true, false, false, false, 0
 local lastSpacing
 
 ---------------------------------------------------------------------------
@@ -70,12 +70,21 @@ end
 ---------------------------------------------------------------------------
 -- Tick
 ---------------------------------------------------------------------------
-local function Tick(now)
+local Tick
+local function OnDisplayRefreshed()
+    if removing then return end
+    if not OnlyCombat() then return end
+    dirty = true
+    ns.Ticker.Add("clog_view", 0.25, Tick)
+end
+
+Tick = function()
+    local now = GetTime()
     local cl = _G.ChatFrame2
     if not cl or not cl.TransformMessages then return end
 
     if not installed and cl.AddOnDisplayRefreshedCallback then
-        installed = pcall(cl.AddOnDisplayRefreshedCallback, cl, function() dirty = true end)
+        installed = pcall(cl.AddOnDisplayRefreshedCallback, cl, OnDisplayRefreshed)
     end
     if not installed and now - lastForce > 1 then dirty = true end
 
@@ -85,35 +94,35 @@ local function Tick(now)
         pcall(cl.SetSpacing, cl, spacing)
     end
 
-    if not dirty then return end
-    dirty = false
-    lastForce = now
-    stats.passes = stats.passes + 1
-    pcall(cl.TransformMessages, cl, Pred, Xform)
-    if needRemove then
-        needRemove = false
-        if cl.RemoveMessagesByPredicate then pcall(cl.RemoveMessagesByPredicate, cl, RemovePred) end
+    if dirty then
+        dirty = false
+        lastForce = now
+        if OnlyCombat() then
+            stats.passes = stats.passes + 1
+            pcall(cl.TransformMessages, cl, Pred, Xform)
+            if needRemove then
+                needRemove = false
+                if cl.RemoveMessagesByPredicate then
+                    removing = true
+                    pcall(cl.RemoveMessagesByPredicate, cl, RemovePred)
+                    removing = false
+                end
+            end
+        end
+    end
+
+    if installed and not dirty then
+        ns.Ticker.Remove("clog_view")
     end
 end
 
-local acc = 0
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_LOGIN" then
+        self:UnregisterEvent("PLAYER_LOGIN")
         InstallChatFilters()
-        local getMeta = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
-        ns.Print("v" .. tostring(getMeta and getMeta(ADDON_NAME, "Version") or "?") .. " loaded - /kutz opens the settings")
-        self:SetScript("OnUpdate", function(_, elapsed)
-            acc = acc + elapsed
-            if acc < 0.25 then return end
-            acc = 0
-            local ok, err = pcall(Tick, GetTime())
-            if not ok and not ns.combatViewErrored then
-                ns.combatViewErrored = true
-                ns.Print("combat log error (please report): " .. tostring(err))
-            end
-        end)
+        ns.Ticker.Add("clog_view", 0.25, Tick)
     end
 end)
 
@@ -121,6 +130,8 @@ end)
 function ns.RefreshCombatView()
     lastSpacing = nil
     dirty = true
+    ns.Ticker.Add("clog_view", 0.25, Tick)
+    ns.Ticker.Wake("clog_view")
 end
 
 function ns.DebugCombatView()

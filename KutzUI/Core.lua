@@ -126,12 +126,19 @@ end
 
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
+loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent", function(self, event, arg1)
-    if arg1 ~= ADDON_NAME then return end
-    self:UnregisterEvent("ADDON_LOADED")
-    KutzUIDB = KutzUIDB or {}
-    if ns.ProfileApplyForCharacter then pcall(ns.ProfileApplyForCharacter) end    -- this character's own profile, before anything reads a setting
-    RunModules()
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON_NAME then return end
+        self:UnregisterEvent("ADDON_LOADED")
+        KutzUIDB = KutzUIDB or {}
+        if ns.ProfileApplyForCharacter then pcall(ns.ProfileApplyForCharacter) end    -- this character's own profile, before anything reads a setting
+        RunModules()
+    elseif event == "PLAYER_LOGIN" then
+        self:UnregisterEvent("PLAYER_LOGIN")
+        local getMeta = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
+        ns.Print("v" .. tostring(getMeta and getMeta(ADDON_NAME, "Version") or "?") .. " loaded - /kutz opens the settings")
+    end
 end)
 
 ---------------------------------------------------------------------------
